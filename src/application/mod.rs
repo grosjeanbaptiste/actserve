@@ -19,3 +19,4 @@ pub mod runtime_service;
 pub mod server_service;
 pub mod stack_deployer;
 pub mod stacks_service;
+pub mod volume_backup_service;

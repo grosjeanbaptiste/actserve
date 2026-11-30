@@ -1,4 +1,11 @@
-# actserve — état au 2026-11-26
+# actserve — état au 2026-11-30
+
+## Sauvegarde et restauration des volumes — 2026-11-30
+
+- `actserve volume-backup NAME VOLUME [DIR]` : `podman volume export` en flux vers une archive locale 0600 (`~/Backups/actserve-volumes`). `actserve volume-restore NAME VOLUME ARCHIVE` : scp vers `~/.cache/actserve-restore` (0700), puis `podman volume import` ; refuse un volume utilisé par un conteneur en marche ou non vide ; l'archive distante est supprimée. Le nom du volume est validé (`[A-Za-z0-9][A-Za-z0-9_.-]*`) car il entre dans une commande shell distante.
+- But : déplacer le VPS chez un autre fournisseur. Volumes à copier (VPS lu le 2026-11-30) : `acteble_cdn_minio_data`, `acteble_edge_caddy_data`, `acteble_edge_caddy_config` ; `acteble_cdn_geo_work` se reconstruit (`cdn-build-geo`). Ordre sur la nouvelle machine : `runtime`, `volume-restore`, puis les verbes de déploiement (les unités `.volume` font `podman volume create --ignore`).
+- L'export lit le volume en marche : arrêter l'unité avant pour une copie cohérente.
+- Source : `src/domain/backup.rs`, `src/application/volume_backup_service.rs`, `src/backup_cli.rs` ; test `tests/volume_backup_tests.rs` (ports simulés, syntaxe `sh -n` du script d'import). Non lancé contre le VPS.
 
 ## Correctifs de sécurité de l'API — 2026-11-26 (PR #44, mergée)
 
