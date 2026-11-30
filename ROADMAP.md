@@ -85,15 +85,13 @@ hand-run `ssh` for a reading. Measured gaps on 2026-11-26 (read-only, `podman ps
 | On the VPS | Verb today | Gap |
 |---|---|---|
 | `acteble_cdn-minio`, `acteble_cdn-checkpoint` | `cdn-deploy`, `ps cdn`, `logs cdn` | none |
-| `acteble_edge-caddy`, network `acteble_edge` | `edge-deploy`, `edge-status`, `edge-backup` | `ps` and `logs` take only `api\|cdn`, not `edge` |
+| `acteble_edge-caddy`, network `acteble_edge` | `edge-deploy`, `edge-status`, `edge-backup` | none (`ps edge`, `logs edge`: #53) |
 | `acteble_api` stack (postgres, redis, minio, api) | `deploy`, `rollback`, `rotate`, `ps api`, `logs api` | not deployed yet on Podman; no `dev` instance |
-| `actif-api` (container up 42 h, 256 MiB, 1 cpu) | none | repository `Actif` (crate `actif-api`, worktree `Actif-wt-biorcrux`, `docs/deployment.md`). Deployed by hand: `git archive` into `/opt/acteble/actif/releases/<commit>`, image built on the host (`podman build`, tag = commit), unit `~/.config/containers/systemd/actif-api.container` written outside the repository, which still documents Docker Compose. No actserve verb |
+| `actif-api` (up, 256 MiB, 1 cpu, `.kube` unit) | `actif-deploy NAME COMMIT [--dry-run]` | built for real on the VPS never yet through the verb; unit and manifest ship in `Actif` `quadlet/` (Actif#5, open); the build needs 2 GiB of free memory (guard, exit 5) |
 | CPU, memory, disk of the server | none (only `ssh_executor`, for the web API) | `actserve resources NAME`, slice 1, branch `feat/resources-verb` |
 | Host hardening, runtime | `harden`, `runtime`, `stacks` | none known |
 
-Next slices, in order: `ps`/`logs` for `edge`; an `actif-deploy NAME COMMIT` verb (export, build,
-unit, start, `/health` check; its unit file must move into the `Actif` repository first, and a Rust
-build on the VPS needs a memory check, since there is no swap); then the `prod`/`dev` instance argument for the API (VPS: 2 vCPU, 3.9 GiB RAM, no swap, 79 GB free;
+Next slice: then the `prod`/`dev` instance argument for the API (VPS: 2 vCPU, 3.9 GiB RAM, no swap, 79 GB free;
 measure with `resources` after the first real API deploy).
 
 ## Capacity target: one million simultaneous users (owner, 2026-11-26)

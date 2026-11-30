@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
+pub mod actif_cli;
 pub mod adapters;
 pub mod application;
 pub mod backup_cli;
