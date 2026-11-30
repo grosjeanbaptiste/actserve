@@ -20,6 +20,7 @@ compared with the bash behaviour, then `dotfiles` calls actserve.
 | `acteble deploy`, `rollback` | 4c done: `actserve deploy NAME [--dry-run]`, `actserve rollback NAME [TAG] [--dry-run]` (`DeployService`, `ScpRemoteCopy`) | 4c done |
 | `acteble rotate jwt\|postgres\|minio\|all` | 5b done: `actserve rotate NAME TARGET [--dry-run] [--yes]` (`RotateService`: host, files and both secrets checked first; live DB password changed first through psql on stdin, secret untouched if it fails; `actesskey kv-set`; `machine autocommit`; redeploy; no value printed) | 5b done |
 | `acteble edge-backup` | 5a done: `actserve edge-backup NAME [DIR]` (`EdgeBackupService`, `SshRemoteDownload`: archive streamed byte for byte into a private 0600 file, nothing left on failure) | 5a done |
+| (new) volume backup and restore | done: `actserve volume-backup NAME VOLUME [DIR]` (`podman volume export`), `actserve volume-restore NAME VOLUME ARCHIVE` (scp to `~/.cache/actserve-restore` 0700, `podman volume import`; refuses a volume in use or not empty) — the data half of moving the VPS | done |
 | `acteble edge-audit` | 6 done: `actserve edge-audit NAME` (verb of `acteble`, same `FleetAuditService` as `audit`: host check, `sudo -n ./edge audit`, exit 0/1/3, 2 unknown) | 6 done |
 | `acteble cdn-build-geo` | 7a done: `actserve cdn-build-geo NAME [--stage catalog\|tree\|publish\|all] [--dry-run]` (`GeoBuildService`: host, ghcr and cdn secrets and the signing key checked first; builder started detached with the env on the server tmpfs, removed after; logs followed to the build's exit) | 7a done |
 | `acteble cdn-publish-geo` (tunnel to cdn_minio, runs `publish.sh` locally with the store keys) | none | 7b |
@@ -140,5 +141,6 @@ acteble_cdn#5), and `cdn-deploy` (`src/domain/cdn.rs`, `CDN_FILES`) copies those
 files and drops the `.container` units they replace. The publisher and geo-builder CDN units are still
 `.container`. `deploy` (API), `edge-deploy` and `actif-api` still install `.container` units; the Docker
 paths were removed from `acteble_edge` (acteble_edge#5), `acteble_cdn` (acteble_cdn#6) and the API
-build workflow (acteble_api#39). Not checked: that `podman kube play` units run for real on the VPS
-(Podman 5.7.0) after `cdn-deploy`.
+build workflow (acteble_api#39). Checked on the VPS 2026-11-30 (read only): `acteble_cdn-minio.kube`,
+`acteble_cdn-checkpoint.kube`, `actif-api.kube`, `actedu.kube` and `acteble_edge-caddy.container` run
+(the edge reads `Caddyfile.socket`); no Docker; the `acteble_api` stack is not deployed.
