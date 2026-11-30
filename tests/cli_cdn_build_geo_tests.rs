@@ -45,7 +45,7 @@ const SSH: &str = r#"case "$*" in *" hostname") echo host-1; exit 0;; esac
 echo "ssh $*" >> "$LOG"
 cat >> "$LOG" < /dev/null
 case "$*" in *"podman logs -f"*) echo "build-line"; exit ${BUILD_RC:-0};; esac
-case "$*" in *"--stage"*) exit ${START_RC:-0};; esac
+case "$*" in *"acteble_cdn-geo-builder.service"*) exit ${START_RC:-0};; esac
 exit 0"#;
 
 fn text(b: &[u8]) -> String {
@@ -59,7 +59,7 @@ fn a_build_starts_and_follows_then_prints_both_steps() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let o = text(&out.stdout);
     assert!(o.contains("start") && o.contains("follow"), "{o}");
-    assert!(e.log().contains("--stage all"), "default stage is all");
+    assert!(e.log().contains("GEO_STAGE: all"), "default stage is all");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn the_stage_flag_reaches_the_server() {
     let e = Env::new("stage");
     let out = e.run(&["cdn-build-geo", "acteble", "--stage", "tree"], &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(e.log().contains("--stage tree"), "{}", e.log());
+    assert!(e.log().contains("GEO_STAGE: tree"), "{}", e.log());
 }
 
 #[test]

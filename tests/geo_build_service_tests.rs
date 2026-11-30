@@ -149,11 +149,12 @@ async fn a_build_starts_detached_then_follows_and_reports_both() {
     let all = log.all();
     assert!(
         all.iter()
-            .any(|l| l.starts_with("attach ta podman logs -f acteble-geo-build"))
+            .any(|l| l.starts_with("attach ta podman logs -f acteble_cdn-geo-builder-geo-builder"))
     );
-    assert!(all.iter().any(
-        |l| l.contains("acteble_geo:latest --stage all") && l.contains("podman login ghcr.io")
-    ));
+    assert!(
+        all.iter()
+            .any(|l| l.contains("GEO_STAGE: all") && l.contains("podman login ghcr.io"))
+    );
 }
 
 #[tokio::test]
@@ -165,7 +166,10 @@ async fn the_env_goes_to_the_tmpfs_by_stdin_and_is_removed_after() {
         .iter()
         .position(|l| l.contains("cat > '/dev/shm/acteble-cdn.env'"))
         .unwrap();
-    let start = all.iter().position(|l| l.contains("--stage tree")).unwrap();
+    let start = all
+        .iter()
+        .position(|l| l.contains("GEO_STAGE: tree"))
+        .unwrap();
     let remove = all
         .iter()
         .position(|l| l.contains("rm -f '/dev/shm/acteble-cdn.env'"))
@@ -184,7 +188,7 @@ async fn the_ghcr_token_travels_on_stdin_never_in_an_argument() {
     let start = log
         .all()
         .into_iter()
-        .find(|l| l.contains("--stage all"))
+        .find(|l| l.contains("GEO_STAGE: all"))
         .unwrap();
     assert!(start.contains("[ghcr-value]"), "{start}");
     assert!(!start.replace("[ghcr-value]", "").contains("ghcr-value"));
@@ -273,7 +277,7 @@ async fn a_missing_signing_key_refuses_before_the_server_is_touched() {
 #[tokio::test]
 async fn no_failure_message_carries_a_secret_value() {
     let (s, _) = service(Opts {
-        shell: vec![("--stage", 1)],
+        shell: vec![("acteble_cdn-geo-builder.service", 1)],
         ..opts()
     });
     let out = render("a", &s.build("a", GeoStage::All, false).await.unwrap());
@@ -286,7 +290,7 @@ async fn no_failure_message_carries_a_secret_value() {
 #[tokio::test]
 async fn a_failed_start_stops_without_following_and_still_removes_the_env() {
     let (s, log) = service(Opts {
-        shell: vec![("--stage", 1)],
+        shell: vec![("acteble_cdn-geo-builder.service", 1)],
         ..opts()
     });
     let run = s.build("a", GeoStage::All, false).await.unwrap();
@@ -342,7 +346,7 @@ async fn the_stage_reaches_the_server() {
     ] {
         let (s, log) = service(opts());
         s.build("a", stage, false).await.unwrap();
-        let want = format!("--stage {}", stage.as_str());
+        let want = format!("GEO_STAGE: {}", stage.as_str());
         assert!(log.all().iter().any(|l| l.contains(&want)), "{want}");
     }
 }

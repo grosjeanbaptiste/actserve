@@ -31,8 +31,10 @@ fn the_units_are_the_quadlet_files_of_the_cdn_repository_and_land_in_the_user_un
             "quadlet/acteble_cdn-minio.yaml",
             "quadlet/acteble_cdn-checkpoint.kube",
             "quadlet/acteble_cdn-checkpoint.yaml",
-            "quadlet/acteble_cdn-publisher.container",
-            "quadlet/acteble_cdn-geo-builder.container",
+            "quadlet/acteble_cdn-publisher.kube",
+            "quadlet/acteble_cdn-publisher.yaml",
+            "quadlet/acteble_cdn-geo-builder.kube",
+            "quadlet/acteble_cdn-geo-builder.yaml",
         ]
     );
     assert_eq!(CDN_HEALTH_SCRIPT, "quadlet/minio-health.sh");
@@ -42,7 +44,7 @@ fn the_units_are_the_quadlet_files_of_the_cdn_repository_and_land_in_the_user_un
 fn the_shared_network_is_started_only_when_absent_after_the_units_are_loaded() {
     assert_eq!(
         network_command(),
-        "rm -f \"$HOME/.config/containers/systemd/acteble_cdn-minio.container\" \"$HOME/.config/containers/systemd/acteble_cdn-checkpoint.container\" && systemctl --user daemon-reload && { podman network exists acteble_edge || systemctl --user start acteble_edge-network.service; }"
+        "rm -f \"$HOME/.config/containers/systemd/acteble_cdn-minio.container\" \"$HOME/.config/containers/systemd/acteble_cdn-checkpoint.container\" \"$HOME/.config/containers/systemd/acteble_cdn-publisher.container\" \"$HOME/.config/containers/systemd/acteble_cdn-geo-builder.container\" && systemctl --user daemon-reload && { podman network exists acteble_edge || systemctl --user start acteble_edge-network.service; }"
     );
 }
 
@@ -85,6 +87,17 @@ fn the_start_creates_the_podman_secrets_from_the_env_then_restarts_the_units() {
         assert!(s.contains(&format!("  {key}: %s")), "{key}: {s}");
     }
     assert!(s.contains("kind: Secret"), "{s}");
+    // The one-shot `.kube` units read the signing key from the same Secret, only when it is set.
+    assert!(
+        s.contains("[ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || printf '  manifest_signing_key: %s\\n' \"$(b64 \"$CDN_MANIFEST_SIGNING_KEY\")\""),
+        "{s}"
+    );
+    // A Pod has no ulimit: the geo builder's open-files limit is the host's containers.conf.
+    assert!(
+        s.contains("default_ulimits = [\"nofile=262144:262144\"]"),
+        "{s}"
+    );
+    assert!(s.contains("containers.conf.d/acteble-cdn.conf"), "{s}");
     assert!(
         s.contains("[ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || secret acteble_cdn_manifest_signing_key \"$CDN_MANIFEST_SIGNING_KEY\"\n"),
         "{s}"
