@@ -20,7 +20,7 @@ compared with the bash behaviour, then `dotfiles` calls actserve.
 | `acteble deploy`, `rollback` | 4c done: `actserve deploy NAME [--dry-run]`, `actserve rollback NAME [TAG] [--dry-run]` (`DeployService`, `ScpRemoteCopy`) | 4c done |
 | `acteble rotate jwt\|postgres\|minio\|all` | 5b done: `actserve rotate NAME TARGET [--dry-run] [--yes]` (`RotateService`: host, files and both secrets checked first; live DB password changed first through psql on stdin, secret untouched if it fails; `actesskey kv-set`; `machine autocommit`; redeploy; no value printed) | 5b done |
 | `acteble edge-backup` | 5a done: `actserve edge-backup NAME [DIR]` (`EdgeBackupService`, `SshRemoteDownload`: archive streamed byte for byte into a private 0600 file, nothing left on failure) | 5a done |
-| (new) volume backup and restore | done: `actserve volume-backup NAME VOLUME [DIR]` (`podman volume export`), `actserve volume-restore NAME VOLUME ARCHIVE` (scp to `~/.cache/actserve-restore` 0700, `podman volume import`; refuses a volume in use or not empty) — the data half of moving the VPS | done |
+| (new) volume backup and restore (ADR-139) | done (#58): `actserve volume-backup NAME VOLUME [DIR]` (`podman volume export`), `actserve volume-restore NAME VOLUME ARCHIVE` (scp to `~/.cache/actserve-restore` 0700, `podman volume import`; refuses a volume in use or not empty) — the data half of moving the VPS | done |
 | `acteble edge-audit` | 6 done: `actserve edge-audit NAME` (verb of `acteble`, same `FleetAuditService` as `audit`: host check, `sudo -n ./edge audit`, exit 0/1/3, 2 unknown) | 6 done |
 | `acteble cdn-build-geo` | 7a done: `actserve cdn-build-geo NAME [--stage catalog\|tree\|publish\|all] [--dry-run]` (`GeoBuildService`: host, ghcr and cdn secrets and the signing key checked first; builder started detached with the env on the server tmpfs, removed after; logs followed to the build's exit) | 7a done |
 | `acteble cdn-publish-geo` (tunnel to cdn_minio, runs `publish.sh` locally with the store keys) | none | 7b |
@@ -87,12 +87,16 @@ hand-run `ssh` for a reading. Measured gaps on 2026-11-26 (read-only, `podman ps
 | `acteble_cdn-minio`, `acteble_cdn-checkpoint` | `cdn-deploy`, `ps cdn`, `logs cdn` | none |
 | `acteble_edge-caddy`, network `acteble_edge` | `edge-deploy`, `edge-status`, `edge-backup` | none (`ps edge`, `logs edge`: #53) |
 | `acteble_api` stack (postgres, redis, minio, api) | `deploy`, `rollback`, `rotate`, `ps api`, `logs api` | not deployed yet on Podman; no `dev` instance |
-| `actif-api` (up, 256 MiB, 1 cpu, `.kube` unit) | `actif-deploy NAME COMMIT [--dry-run]` | built for real on the VPS never yet through the verb; unit and manifest ship in `Actif` `quadlet/` (Actif#5, open); the build needs 2 GiB of free memory (guard, exit 5) |
+| `actif-api` (up, 256 MiB, 1 cpu, `.kube` unit) | `actif-deploy NAME COMMIT [--dry-run]` (#60, ADR-139) | built for real on the VPS never yet through the verb; unit and manifest ship in `Actif` `quadlet/` (Actif#5, open); the build needs 2 GiB of free memory (guard, exit 5) |
 | CPU, memory, disk of the server | none (only `ssh_executor`, for the web API) | `actserve resources NAME`, slice 1, branch `feat/resources-verb` |
 | Host hardening, runtime | `harden`, `runtime`, `stacks` | none known |
 
 Next slice: then the `prod`/`dev` instance argument for the API (VPS: 2 vCPU, 3.9 GiB RAM, no swap, 79 GB free;
 measure with `resources` after the first real API deploy).
+
+## Moving the VPS to another provider (ADR-139, proposed 2026-11-30)
+
+Data: `volume-backup` and `volume-restore` are done (#58). Everything else is recreated by the deploy verbs. Left, in order: a rehearsal on the copy of the VPS planned for the load test (this is also what accepts ADR-139); a DNS cutover verb (lower the TTL, freeze writes, restore, repoint, check, keep a way back); server creation stays manual until the provider is chosen. Postgres backup waits for the `acteble_api` stack to run on Podman.
 
 ## Capacity target: one million simultaneous users (owner, 2026-11-26)
 

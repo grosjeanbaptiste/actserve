@@ -19,6 +19,7 @@ Le projet expose une API REST réactive conçue pour alimenter directement l'int
 - [🚀 Capacités d'Orchestration Intégrale](#-capacités-dorchestration-intégrale)
 - [🧪 Tests TDD (79/79 Passing)](#-tests-tdd-7979-passing)
 - [🌐 Endpoints API Biorcrux](#-endpoints-api-biorcrux)
+- [Commandes du VPS](#commandes-du-vps)
 - [🚀 Démarrage Rapide](#-démarrage-rapide)
 - [📄 Licence](#-licence)
 
@@ -240,6 +241,30 @@ L'API REST expose tous les services nécessaires à l'interface d'administration
 | `POST` | `/api/v1/schedules/{id}/run` | Déclencher immédiatement une tâche planifiée |
 
 ---
+
+## Commandes du VPS
+
+Chaque verbe vérifie d'abord le nom d'hôte du serveur (inventaire `servers.txt`) et refuse un hôte inattendu (code 3). Podman rootless et unités Quadlet, sans Docker. Détail des décisions : [ROADMAP.md](ROADMAP.md), [CONTEXT.md](CONTEXT.md) et les ADR du dépôt `acteble_docs` (`docs/16-adr`, dont ADR-123 et ADR-139).
+
+```mermaid
+flowchart LR
+    op["actserve NAME verbe"] --> chk{"hôte attendu ?"}
+    chk -- non --> ref["refus, code 3"]
+    chk -- oui --> obs["lire : status, audit, ps, logs, resources, edge-status"]
+    chk -- oui --> dep["déployer : edge-deploy, cdn-deploy, deploy, actif-deploy, rollback, rotate"]
+    chk -- oui --> data["données : edge-backup, volume-backup, volume-restore"]
+    dep --> vps["VPS : unités Quadlet, secrets Podman"]
+    data --> vps
+    obs --> vps
+```
+
+| Besoin | Verbe |
+|---|---|
+| Préparer un serveur | `runtime`, `harden`, `bootstrap`, `apply`, `stacks`, `edge` |
+| Lire l'état | `status`, `audit`, `edge-audit`, `ps NAME api\|cdn\|edge`, `logs`, `resources`, `edge-status` |
+| Déployer | `edge-deploy`, `cdn-deploy`, `deploy`, `rollback`, `actif-deploy NAME COMMIT` (build sur l'hôte, garde 2048 MiB), `cdn-build-geo` |
+| Secrets | `rotate NAME jwt\|postgres\|minio\|all` |
+| Sauvegarder et déplacer | `edge-backup NAME [DIR]`, `volume-backup NAME VOLUME [DIR]`, `volume-restore NAME VOLUME ARCHIVE` (refuse un volume utilisé ou non vide) |
 
 ## 🚀 Démarrage Rapide
 
