@@ -1,5 +1,12 @@
 # actserve — état au 2026-11-30
 
+## Mergé le 2026-11-30
+
+- #58 `volume-backup` / `volume-restore` (14:44 UTC) et #60 `actif-deploy` (15:35 UTC) sont sur `main` ; `actrepo` a réinstallé le binaire (`2550b916`). Source : `gh pr view`, sortie d'`actrepo pr merge`.
+- Décision écrite : ADR-139 (`acteble_docs/docs/16-adr/adr-139-vps-move-volumes-and-actif-build.md`), **Proposé**, PR dans `acteble_docs` ; non accepté.
+- `actif-deploy` attend `Actif` `quadlet/` (Actif#5, ouverte) ; rien de ces deux verbes n'a été lancé contre le VPS.
+- Déménagement du VPS, ce qui reste (relevé du 2026-11-30) : création du serveur chez le nouveau fournisseur (manuelle), bascule DNS (aucun verbe), essai complet sur une copie du VPS. Sauvegarde PostgreSQL : sans objet tant que la pile `acteble_api` n'est pas déployée.
+
 ## Sauvegarde et restauration des volumes — 2026-11-30
 
 - `actserve volume-backup NAME VOLUME [DIR]` : `podman volume export` en flux vers une archive locale 0600 (`~/Backups/actserve-volumes`). `actserve volume-restore NAME VOLUME ARCHIVE` : scp vers `~/.cache/actserve-restore` (0700), puis `podman volume import` ; refuse un volume utilisé par un conteneur en marche ou non vide ; l'archive distante est supprimée. Le nom du volume est validé (`[A-Za-z0-9][A-Za-z0-9_.-]*`) car il entre dans une commande shell distante.
@@ -37,7 +44,7 @@ Orchestrateur Rust (Axum, architecture hexagonale) de l'administration de serveu
 
 - Décision du propriétaire : option A, Podman rootless avec Quadlet partout. Source : état du VPS relevé en lecture seule (units `acteble_edge-caddy`, `acteble_cdn-minio`, `acteble_cdn-checkpoint`, `actif-api` actifs, `docker` absent) et message de la session `remove-docker-from-vps`.
 - `cdn-build-geo` ne lance plus que `podman` : `podman login ghcr.io` (`domain/podman.rs::ghcr_wrapped`), secret `acteble_cdn_manifest_signing_key` créé depuis l'env sur tmpfs (valeur sur stdin), `podman pull`, `podman run -d --name acteble-geo-build` avec `--secret` pour les trois valeurs, puis `podman logs -f`, `podman wait`, `podman rm`. Mêmes limites que l'unité Quadlet `acteble_cdn-geo-builder.container` (réseau `acteble_cdn`, `--cap-drop ALL`, 2800 Mo, `nofile` 262144, volume `acteble_cdn_geo_work`).
-- Partage : `ps`, `logs`, `edge-status`, `edge-audit` sont sur la branche `feat/podman-ps-audit` de la session `remove-docker-from-vps`. Plan et ordre dans `ROADMAP.md`.
+- Partage : `ps`, `logs`, `edge-status`, `edge-audit` sont sur la branche `feat/podman-ps-audit` de la session `remove-docker-from-vps`. Plan et ordre dans `ROADMAP.md`. *(périmé : mergé dans #39 ; `ps` et `logs` prennent aussi `edge`, #53.)*
 - Preuve : suite 492 verts, clippy `-D warnings` et fmt propres, mutants 17 testés, 0 survivant. Rien lancé sur le VPS réel ni sur le magasin de secrets. Les scripts sont vérifiés par les tests de chaîne ; leur exécution réelle sous Podman n'est pas essayée.
 
 ## Un seul wrapper ghcr Podman — 2026-11-25
@@ -98,7 +105,7 @@ Fichier, module et test retirés (`unported_stack_deploy.rs`, `unported_deploy_t
 ## `cdn-deploy` en Podman + Quadlet — 2026-11-25
 
 - Remplace `compose.yml` : valide les 7 fichiers `quadlet/*` et `quadlet/minio-health.sh` de `$ACTEBLE_CDN_DIR`, les copie (unités dans `~/.config/containers/systemd`, script dans `/opt/acteble/cdn`), puis `systemctl --user daemon-reload` et le réseau `acteble_edge` (démarré par son unité s'il manque). L'étape `start` fait `podman login ghcr.io` (déconnexion toujours), `podman pull`, crée les secrets Podman (`acteble_cdn_*`) depuis l'env en tmpfs (la clé de signature seulement si elle est présente), puis `systemctl --user restart` de MinIO et du checkpoint. L'étape `geo` utilise `podman run`. Les étapes et leurs noms ne changent pas.
-- Jamais lancé sur le VPS réel. `cdn_publisher` et `geo_builder` sont copiés mais pas démarrés par ce déploiement. `ghcr_wrapped` (Docker) reste pour `deploy`, `edge-deploy` et `geo-build`, pas encore migrés.
+- Jamais lancé sur le VPS réel. `cdn_publisher` et `geo_builder` sont copiés mais pas démarrés par ce déploiement. `ghcr_wrapped` (Docker) reste pour `deploy`, `edge-deploy` et `geo-build`, pas encore migrés. *(périmé : plus aucun script Docker dans `src` depuis #56, 2026-11-28.)*
 
 ## Tranche 4d-2 faite — 2026-11-24 (`cdn-deploy`)
 
@@ -113,7 +120,7 @@ Fichier, module et test retirés (`unported_stack_deploy.rs`, `unported_deploy_t
 
 ## Tranche 4c faite — 2026-11-24 (`deploy`, `rollback` de l'API)
 
-- `actserve deploy NAME [--dry-run]` : valide d'abord que les 4 fichiers (`docker-compose*.yml`, `Caddyfile`) existent dans `$ACTEBLE_API_DIR` (défaut `~/Source/Acteble/acteble_api`), lit les secrets `ghcr-read-packages` et `acteble-api-prod` AVANT de toucher au serveur, copie par scp (`$DOTFILES_SCP`), puis redémarre : env en tmpfs (supprimé quoi qu'il arrive), `docker login` ghcr avec le jeton sur stdin et `logout` toujours, `image tag :previous`, `pull`, `up -d`, `prune`. Arrêt au premier échec ; `--dry-run` ne lit aucun secret et n'exécute rien.
+- `actserve deploy NAME [--dry-run]` : valide d'abord que les 4 fichiers (`docker-compose*.yml`, `Caddyfile`) existent dans `$ACTEBLE_API_DIR` (défaut `~/Source/Acteble/acteble_api`), lit les secrets `ghcr-read-packages` et `acteble-api-prod` AVANT de toucher au serveur, copie par scp (`$DOTFILES_SCP`), puis redémarre : env en tmpfs (supprimé quoi qu'il arrive), `docker login` ghcr avec le jeton sur stdin et `logout` toujours, `image tag :previous`, `pull`, `up -d`, `prune`. Arrêt au premier échec ; `--dry-run` ne lit aucun secret et n'exécute rien. *(périmé : `deploy` est sur Podman Quadlet, sans `docker login` ni `docker compose` ; `src` n'a plus de commande Docker depuis #56.)*
 - `actserve rollback NAME [TAG] [--dry-run]` : redémarre sur `previous` (déjà sur le serveur) ou tire le tag demandé (`[A-Za-z0-9_.-]`, validé). Mêmes garanties.
 - Nouveaux : `domain/deploy.rs`, `ports/outbound/remote_copy.rs` + `ScpRemoteCopy`, `application/deploy_service.rs`, `deploy_cli.rs` ; `remote_env` gagne `with_remote_env_value` (valeur déjà lue, stdin pour la commande).
 - Faux ssh, scp et actesskey seulement ; jamais lancé sur le VPS réel (le propriétaire doit donner son accord). Reste de la tranche 4 (4d) : `deploy-caddy` (depuis `origin/main`, sauvegarde et restauration du Caddyfile), `cdn-deploy`, `edge-deploy`.
@@ -126,7 +133,7 @@ Fichier, module et test retirés (`unported_stack_deploy.rs`, `unported_deploy_t
 
 ## Tranche 4a faite — 2026-11-23
 
-- `actserve ps NAME api|cdn` (`docker compose ps` dans `/opt/acteble/<stack>`) et `actserve logs NAME api|cdn [SERVICE]` (suit les 100 dernières lignes sur le terminal via `ssh -t` ; défaut `api` / `cdn_checkpoint`). Remplacent `acteble status|logs|cdn-status|cdn-logs`. Plus strict que le bash : refus si l'hôte n'est pas celui attendu (code 3) ; nom de service validé (`[A-Za-z0-9_.-]`) car interpolé dans un shell. Codes : celui de la commande distante, 3 hôte refusé, 2 nom inconnu ou usage, 1 pile ou service refusé.
+- `actserve ps NAME api|cdn` (`docker compose ps` dans `/opt/acteble/<stack>`) et `actserve logs NAME api|cdn [SERVICE]` (suit les 100 dernières lignes sur le terminal via `ssh -t` ; défaut `api` / `cdn_checkpoint`). Remplacent `acteble status|logs|cdn-status|cdn-logs`. Plus strict que le bash : refus si l'hôte n'est pas celui attendu (code 3) ; nom de service validé (`[A-Za-z0-9_.-]`) car interpolé dans un shell. Codes : celui de la commande distante, 3 hôte refusé, 2 nom inconnu ou usage, 1 pile ou service refusé. *(périmé : `ps` et `logs` utilisent `podman ps` et `journalctl --user`, et prennent `api|cdn|edge`.)*
 - Nouveaux : `domain/observe.rs`, `application/observe_service.rs`, `ports/outbound/remote_terminal.rs`, `adapters/outbound/system/ssh_terminal.rs`, `observe_cli.rs`.
 - Faux ssh seulement. Reste de la tranche 4 : `edge-status` (a besoin du secret `acteble-edge-prod`, donc d'un port secrets vers actesskey), `deploy`, `deploy-caddy`, `cdn-deploy`, `edge-deploy`, `rollback`.
 
