@@ -1,3 +1,4 @@
+pub mod actif_deploy_service;
 pub mod bootstrap_service;
 pub mod cdn_deploy_service;
 pub mod deploy_service;

@@ -7,6 +7,12 @@
 - L'export lit le volume en marche : arrêter l'unité avant pour une copie cohérente.
 - Source : `src/domain/backup.rs`, `src/application/volume_backup_service.rs`, `src/backup_cli.rs` ; test `tests/volume_backup_tests.rs` (ports simulés, syntaxe `sh -n` du script d'import). Non lancé contre le VPS.
 
+## `actif-deploy` — 2026-11-30
+
+- `actserve actif-deploy NAME COMMIT [--dry-run]` : garde mémoire (≥ 2048 MiB disponibles, sinon sortie 5, aucune compilation), répertoire de release, `git archive` du commit (fichiers suivis seulement), envoi, `podman build` sur le serveur (tag = commit), manifeste (`COMMIT` remplacé) et unité `.kube` installés depuis la même archive, redémarrage, puis `GET /health` depuis le réseau `acteble_edge` avec l'image elle-même. Arrêt au premier échec ; l'ancienne version n'est touchée qu'à `install`. Retour arrière : redéployer un commit antérieur (image et release restent).
+- Dépend de `Actif` `quadlet/` (Actif#5, ouverte). Source : `src/domain/actif.rs`, `src/application/actif_deploy_service.rs`, `src/adapters/outbound/system/git_source_archive.rs` ; test `tests/actif_deploy_tests.rs`. Jamais lancé contre le VPS.
+- Limite : un build Rust sur 3,9 GiB sans swap reste risqué ; le garde ne mesure que la mémoire libre avant. Alternative si cela échoue : image construite en CI et tirée de ghcr, comme les autres piles.
+
 ## Correctifs de sécurité de l'API — 2026-11-26 (PR #44, mergée)
 
 - La porte HTTP écoute en loopback (`127.0.0.1`), n'a plus de CORS permissif et refuse toute requête portant `Origin` ou un `Host` non loopback. Source : `src/adapters/inbound/http/local_door.rs`, test `tests/api_local_door_tests.rs`.

@@ -20,6 +20,7 @@ description: Manage the owner's VPS: check, audit, bootstrap, deploy, roll back,
 | Containers, logs, edge status | `actserve ps NAME api\|cdn`, `logs NAME api\|cdn [SERVICE]`, `edge-status NAME` | actserve |
 | Save the edge certificates (private keys, local 0600 archive) | `actserve edge-backup NAME [DIR]` (default `~/Backups/acteble-edge`) | actserve |
 | Save a Podman volume (local 0600 tar) / restore it on a new host | `actserve volume-backup NAME VOLUME [DIR]` (default `~/Backups/actserve-volumes`) / `actserve volume-restore NAME VOLUME ARCHIVE` (refuses a volume in use or not empty) | actserve |
+| Deploy the Actif API at a commit (memory guard, `git archive`, build on the server, unit, `/health`); rollback = deploy an older commit | `actserve actif-deploy NAME COMMIT [--dry-run]` (source `$ACTIF_DIR`, default `~/Source/Acteble/Actif`) | actserve |
 | Rotate a credential, then redeploy | `actserve rotate NAME jwt\|postgres\|minio\|all [--dry-run] [--yes]` (a real run needs `--yes`; `$ACTEBLE_DB_USER`, default `acteble_prod`) | actserve |
 | Geo build on the CDN host (detached, logs followed) | `actserve cdn-build-geo NAME [--stage catalog\|tree\|publish\|all] [--dry-run]` | actserve |
 | Cdn geo publish (local script through an ssh tunnel) | `dotfiles acteble cdn-publish-geo` | dotfiles, slice 7b |

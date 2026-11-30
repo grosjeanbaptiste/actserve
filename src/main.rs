@@ -44,6 +44,7 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
         Some("deploy") => return actserve::deploy_cli::run_deploy(&args[1..]).await,
         Some("rollback") => return actserve::deploy_cli::run_rollback(&args[1..]).await,
         Some("rotate") => return actserve::rotate_cli::run_rotate(&args[1..]).await,
+        Some("actif-deploy") => return actserve::actif_cli::run_actif_deploy(&args[1..]).await,
         Some("edge-backup") => return actserve::backup_cli::run_edge_backup(&args[1..]).await,
         Some(verb @ ("volume-backup" | "volume-restore")) => {
             return actserve::backup_cli::run_volume(verb, &args[1..]).await;
