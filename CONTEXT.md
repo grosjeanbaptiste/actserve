@@ -201,3 +201,7 @@ actserve doit reprendre toute l'administration du VPS et de son réseau que `dot
 ## 2026-11-28 — plus de Docker
 
 `deploy-caddy` est supprimé (le Caddy est celui d'`acteble_edge`, servi par `edge-deploy`). Les dépôts d'administration `compose` deviennent `podman-kube` (`podman kube play --replace pod.yaml`). `rotate` passe par `podman exec` sur `systemd-acteble_api-postgres`. Plus aucune référence Docker hors URL tierces `linuxserver/docker-*` et tests de garde.
+
+## 2026-11-30 — CDN : publisher et geo-builder en `.kube`
+
+`cdn-deploy` copie maintenant `acteble_cdn-publisher` et `acteble_cdn-geo-builder` en `.kube` + `.yaml` (plus de `.container`, supprimés de l'hôte). `start_script` ajoute `manifest_signing_key` au Secret `acteble-cdn` (seulement si la clé est non vide) et pose `containers.conf.d/acteble-cdn.conf` (`default_ulimits nofile=262144`) : un Pod n'a pas de `ulimit`, vérifié avec podman 6.2.1. `cdn-build-geo` n'appelle plus `podman run` : il écrit la ConfigMap `geo-build` (`GEO_STAGE`) puis démarre `acteble_cdn-geo-builder.service`; `follow` lit le code de sortie dans `podman events`, car le service finit à 0 quoi que fasse le conteneur. À faire : `acteble_content/publish.yml` doit écrire la ConfigMap `publish` (`/opt/acteble/cdn/publish-config.yaml`) au lieu de `publish.env`. Jamais lancé sur le VPS réel.

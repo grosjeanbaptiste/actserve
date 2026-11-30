@@ -10,7 +10,7 @@ pub const CDN_ENV_PATH: &str = "/dev/shm/acteble-cdn.env";
 /// The Quadlet files copied from the CDN repository into the user's unit directory (relative to
 /// the home of the server's user: `scp` resolves it there).
 pub const CDN_UNIT_DIR: &str = ".config/containers/systemd";
-pub const CDN_UNIT_FILES: [&str; 9] = [
+pub const CDN_UNIT_FILES: [&str; 11] = [
     "quadlet/acteble_cdn.network",
     "quadlet/acteble_cdn_minio.volume",
     "quadlet/acteble_cdn_geo_work.volume",
@@ -18,8 +18,10 @@ pub const CDN_UNIT_FILES: [&str; 9] = [
     "quadlet/acteble_cdn-minio.yaml",
     "quadlet/acteble_cdn-checkpoint.kube",
     "quadlet/acteble_cdn-checkpoint.yaml",
-    "quadlet/acteble_cdn-publisher.container",
-    "quadlet/acteble_cdn-geo-builder.container",
+    "quadlet/acteble_cdn-publisher.kube",
+    "quadlet/acteble_cdn-publisher.yaml",
+    "quadlet/acteble_cdn-geo-builder.kube",
+    "quadlet/acteble_cdn-geo-builder.yaml",
 ];
 /// The health script the MinIO unit mounts from the stack directory.
 pub const CDN_HEALTH_SCRIPT: &str = "quadlet/minio-health.sh";
@@ -39,7 +41,7 @@ pub fn prepare_command() -> String {
 /// share: started (which creates it) only when absent.
 pub fn network_command() -> String {
     format!(
-        "rm -f \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-minio.container\" \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-checkpoint.container\" && systemctl --user daemon-reload && {{ {NETWORK_CHECK} || {NETWORK_APPLY}; }}"
+        "rm -f \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-minio.container\" \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-checkpoint.container\" \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-publisher.container\" \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-geo-builder.container\" && systemctl --user daemon-reload && {{ {NETWORK_CHECK} || {NETWORK_APPLY}; }}"
     )
 }
 
@@ -53,7 +55,10 @@ pub fn start_script() -> String {
          podman pull {CDN_IMAGE}\n\
          secret() {{ printf %s \"$2\" | podman secret create --replace \"$1\" -; }}\n\
          b64() {{ printf %s \"$1\" | base64 | tr -d '\\n'; }}\n\
-         printf 'apiVersion: v1\\nkind: Secret\\nmetadata:\\n  name: acteble-cdn\\ndata:\\n  minio_root_user: %s\\n  minio_root_password: %s\\n  token_secret: %s\\n  manifest_publisher_key_id: %s\\n' \"$(b64 \"$MINIO_ROOT_USER\")\" \"$(b64 \"$MINIO_ROOT_PASSWORD\")\" \"$(b64 \"$CDN_TOKEN_SECRET\")\" \"$(b64 \"$CDN_MANIFEST_PUBLISHER_KEY_ID\")\" | podman secret create --replace acteble-cdn -\n\
+         {{ printf 'apiVersion: v1\\nkind: Secret\\nmetadata:\\n  name: acteble-cdn\\ndata:\\n  minio_root_user: %s\\n  minio_root_password: %s\\n  token_secret: %s\\n  manifest_publisher_key_id: %s\\n' \"$(b64 \"$MINIO_ROOT_USER\")\" \"$(b64 \"$MINIO_ROOT_PASSWORD\")\" \"$(b64 \"$CDN_TOKEN_SECRET\")\" \"$(b64 \"$CDN_MANIFEST_PUBLISHER_KEY_ID\")\"; \
+         [ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || printf '  manifest_signing_key: %s\\n' \"$(b64 \"$CDN_MANIFEST_SIGNING_KEY\")\"; }} | podman secret create --replace acteble-cdn -\n\
+         mkdir -p \"$HOME/.config/containers/containers.conf.d\"\n\
+         printf '[containers]\\ndefault_ulimits = [\"nofile=262144:262144\"]\\n' > \"$HOME/.config/containers/containers.conf.d/acteble-cdn.conf\"\n\
          secret acteble_cdn_minio_root_user \"$MINIO_ROOT_USER\"\n\
          secret acteble_cdn_minio_root_password \"$MINIO_ROOT_PASSWORD\"\n\
          secret acteble_cdn_token_secret \"$CDN_TOKEN_SECRET\"\n\

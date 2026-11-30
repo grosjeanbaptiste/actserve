@@ -19,73 +19,36 @@ fn another_stage_is_refused_naming_the_four() {
 }
 
 const IMAGE: &str = "ghcr.io/acteble/acteble_geo:latest";
+const CONFIG: &str = "/opt/acteble/cdn/geo-build-config.yaml";
 
 #[test]
-fn the_script_sources_the_env_then_makes_the_signing_secret_then_pulls_then_runs() {
+fn the_script_sources_the_env_checks_the_secret_pulls_writes_the_config_then_starts_the_unit() {
     let s = build_script(GeoStage::Tree);
     let at = |p: &str| s.find(p).unwrap_or_else(|| panic!("{p}: {s}"));
     let source = at("set -a && . /dev/shm/acteble-cdn.env && set +a");
-    let secret = at(
-        "printf %s \"$CDN_MANIFEST_SIGNING_KEY\" | podman secret create --replace acteble_cdn_manifest_signing_key - >/dev/null",
-    );
+    let check = at("podman secret inspect --showsecret acteble-cdn | grep -q manifest_signing_key");
     let pull = at(&format!("podman pull {IMAGE}"));
-    let run = at(&format!("podman run -d --name {GEO_BUILD_NAME} "));
-    assert!(source < secret && secret < pull && pull < run, "{s}");
-}
-
-#[test]
-fn a_failed_secret_or_pull_stops_before_the_build_starts() {
-    let s = build_script(GeoStage::All);
-    assert!(s.contains("- >/dev/null || exit 1\n"), "{s}");
+    let config = at(&format!("> {CONFIG}"));
+    let start = at("systemctl --user start acteble_cdn-geo-builder.service");
     assert!(
-        s.contains(&format!("podman pull {IMAGE} && podman run")),
+        source < check && check < pull && pull < config && config < start,
         "{s}"
     );
 }
 
 #[test]
-fn the_container_is_confined_like_its_quadlet_unit() {
+fn a_missing_signing_key_in_the_secret_or_a_failed_pull_or_config_stops_before_the_start() {
     let s = build_script(GeoStage::All);
-    for flag in [
-        "--network acteble_cdn",
-        "--cap-drop ALL",
-        "--security-opt no-new-privileges",
-        "--memory 2800m",
-        "--ulimit nofile=262144:262144",
-        "-v acteble_cdn_geo_work:/srv/acteble_cdn/geo-out",
-    ] {
-        assert!(s.contains(flag), "{flag}: {s}");
-    }
+    assert!(s.contains("manifest_signing_key || {"), "{s}");
+    assert!(
+        s.contains(&format!("podman pull {IMAGE} || exit 1\n")),
+        "{s}"
+    );
+    assert!(s.contains(&format!("> {CONFIG} || exit 1\n")), "{s}");
 }
 
 #[test]
-fn the_store_and_signing_values_come_from_podman_secrets_never_an_argument() {
-    let s = build_script(GeoStage::All);
-    for secret in [
-        "--secret acteble_cdn_minio_root_user,type=env,target=APP__STORAGE__MINIO__ACCESS_KEY",
-        "--secret acteble_cdn_minio_root_password,type=env,target=APP__STORAGE__MINIO__SECRET_KEY",
-        "--secret acteble_cdn_manifest_signing_key,type=env,target=GEO_MANIFEST_SIGNING_KEY",
-        "--secret acteble_cdn_manifest_signing_key,type=env,target=CDN_MANIFEST_SIGNING_KEY",
-    ] {
-        assert!(s.contains(secret), "{secret}: {s}");
-    }
-}
-
-#[test]
-fn the_storage_settings_point_at_the_cdn_minio() {
-    let s = build_script(GeoStage::All);
-    for e in [
-        "-e APP__STORAGE__MINIO__ENDPOINT=cdn-minio:9000",
-        "-e APP__STORAGE__MINIO__BUCKET=acteble-files",
-        "-e APP__STORAGE__MINIO__SECURE=false",
-        "-e APP__STORAGE__MINIO__REGION=us-east-1",
-    ] {
-        assert!(s.contains(e), "{e}: {s}");
-    }
-}
-
-#[test]
-fn the_image_and_the_stage_end_the_run_command() {
+fn the_stage_is_the_data_of_a_config_map_never_a_command_line() {
     for st in [
         GeoStage::Catalog,
         GeoStage::Tree,
@@ -94,27 +57,36 @@ fn the_image_and_the_stage_end_the_run_command() {
     ] {
         let s = build_script(st);
         assert!(
-            s.ends_with(&format!("{IMAGE} --stage {}", st.as_str())),
+            s.contains(&format!(
+                "kind: ConfigMap\\nmetadata:\\n  name: geo-build\\ndata:\\n  GEO_STAGE: {}\\n",
+                st.as_str()
+            )),
+            "{s}"
+        );
+        assert!(
+            s.trim_end().ends_with("acteble_cdn-geo-builder.service"),
             "{s}"
         );
     }
 }
 
 #[test]
-fn the_script_has_no_docker_command() {
-    assert!(!build_script(GeoStage::All).contains("docker"));
+fn the_script_has_no_podman_run_and_no_docker_command() {
+    let s = build_script(GeoStage::All);
+    assert!(!s.contains("podman run"), "{s}");
+    assert!(!s.contains("docker"), "{s}");
 }
 
 #[test]
-fn the_build_name_is_the_one_of_the_bash_command() {
-    assert_eq!(GEO_BUILD_NAME, "acteble-geo-build");
+fn the_build_name_is_the_container_of_the_kube_pod() {
+    assert_eq!(GEO_BUILD_NAME, "acteble_cdn-geo-builder-geo-builder");
 }
 
 #[test]
-fn following_streams_the_logs_waits_and_removes_the_container() {
+fn following_streams_the_logs_then_reads_the_exit_code_from_the_events() {
     assert_eq!(
         follow_command(),
-        "podman logs -f acteble-geo-build; rc=$(podman wait acteble-geo-build); podman rm acteble-geo-build >/dev/null; exit $rc"
+        "podman logs -f acteble_cdn-geo-builder-geo-builder; sleep 2; rc=$(podman events --since 24h --stream=false --filter event=died --filter container=acteble_cdn-geo-builder-geo-builder --format '{{.ContainerExitCode}}' | tail -1); exit ${rc:-1}"
     );
 }
 
