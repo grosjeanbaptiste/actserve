@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "actconf"
-version = "0.4.0"
-source = "git+ssh://git@github.com/grosjeanbaptiste/actconf.git?rev=dee3ec832e20130c3171f125927ba734ab2f3501#dee3ec832e20130c3171f125927ba734ab2f3501"
+version = "0.7.0"
+source = "git+ssh://git@github.com/grosjeanbaptiste/actconf.git?rev=5ad7580f98f1d8d892247b5b5eb2d92508e10a2d#5ad7580f98f1d8d892247b5b5eb2d92508e10a2d"
 dependencies = [
  "clap",
 ]
