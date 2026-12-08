@@ -6,9 +6,57 @@ pub const NETWORK_CHECK: &str = "podman network exists acteble_edge";
 pub const NETWORK_APPLY: &str = "systemctl --user start acteble_edge-network.service";
 pub const CADDY_CHECK: &str = "systemctl --user is-active --quiet acteble_edge-caddy.service";
 
-/// Succeeds when the units of the cdn stack (the object store and the checkpoint) are active.
-pub fn cdn_check_command() -> &'static str {
-    "systemctl --user is-active --quiet acteble_cdn-minio.service && systemctl --user is-active --quiet acteble_cdn-checkpoint.service"
+/// A stack this code knows: what `stacks.txt` may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stack {
+    /// The object store and its checkpoint (`acteble_cdn`).
+    Cdn,
+    /// The platform API: no running check, its deploy is frozen.
+    Api,
+    /// The Actif API (`actserve actif-deploy`).
+    Actif,
+    /// The Actedu site.
+    Actedu,
+    /// The read-only Actindexer API, binary dropped on the host.
+    Actindexer,
+}
+
+impl Stack {
+    const ALL: [Stack; 5] = [
+        Stack::Cdn,
+        Stack::Api,
+        Stack::Actif,
+        Stack::Actedu,
+        Stack::Actindexer,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Stack::Cdn => "cdn",
+            Stack::Api => "api",
+            Stack::Actif => "actif",
+            Stack::Actedu => "actedu",
+            Stack::Actindexer => "actindexer",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Stack> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Succeeds when the user units of the stack are active; `None` for a
+    /// stack that has no check and so can only be held.
+    pub fn running_check(self) -> Option<&'static str> {
+        match self {
+            Stack::Cdn => Some(
+                "systemctl --user is-active --quiet acteble_cdn-minio.service && systemctl --user is-active --quiet acteble_cdn-checkpoint.service",
+            ),
+            Stack::Api => None,
+            Stack::Actif => Some("systemctl --user is-active --quiet actif-api.service"),
+            Stack::Actedu => Some("systemctl --user is-active --quiet actedu.service"),
+            Stack::Actindexer => Some("systemctl --user is-active --quiet actindexer.service"),
+        }
+    }
 }
 
 /// Result of asking for a stack or the edge to be started.
@@ -30,14 +78,13 @@ pub enum StackMode {
 /// One line of `servers/<name>/stacks.txt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaredStack {
-    pub name: String,
+    pub stack: Stack,
     pub mode: StackMode,
 }
 
 /// The stacks of `servers/<name>/stacks.txt` (`NAME|MODE`), in file order.
-/// NAME is a stack this code knows (`cdn`, `api`), MODE is `run` or `held`;
-/// `api` can only be held, since it has no running check and its deploy is
-/// frozen. The edge is step 4, not a stack. Every problem is reported in one
+/// NAME is a [`Stack`] this code knows, MODE is `run` or `held`; a stack
+/// without a running check (`api`, whose deploy is frozen) can only be held. The edge is step 4, not a stack. Every problem is reported in one
 /// pass as `<file>:<line>: …`.
 pub fn parse_stacks(file: &str, text: &str) -> Result<Vec<DeclaredStack>, DomainError> {
     let mut stacks = Vec::new();
@@ -48,25 +95,24 @@ pub fn parse_stacks(file: &str, text: &str) -> Result<Vec<DeclaredStack>, Domain
             continue;
         }
         let at = i + 1;
-        let parsed = match line.split_once('|') {
-            Some((name @ ("cdn" | "api"), mode @ ("run" | "held"))) => Some((
-                name,
-                if mode == "run" {
-                    StackMode::Run
-                } else {
-                    StackMode::Held
-                },
-            )),
-            _ => None,
-        };
+        let parsed = line.split_once('|').and_then(|(name, mode)| {
+            let mode = match mode {
+                "run" => StackMode::Run,
+                "held" => StackMode::Held,
+                _ => return None,
+            };
+            Some((Stack::parse(name)?, mode))
+        });
         match parsed {
             None => problems.push(format!(
-                "{file}:{at}: \"{line}\" must be NAME|MODE, NAME cdn or api (the edge is step 4), MODE run or held"
+                "{file}:{at}: \"{line}\" must be NAME|MODE, NAME one of {} (the edge is step 4), MODE run or held",
+                Stack::ALL.map(Stack::name).join(", ")
             )),
-            Some(("api", StackMode::Run)) => problems.push(format!(
-                "{file}:{at}: api can only be held: it has no running check and its deploy is frozen until the test suites are green"
+            Some((stack, StackMode::Run)) if stack.running_check().is_none() => problems.push(format!(
+                "{file}:{at}: {} can only be held: it has no running check and its deploy is frozen until the test suites are green",
+                stack.name()
             )),
-            Some((name, mode)) => stacks.push(DeclaredStack { name: name.into(), mode }),
+            Some((stack, mode)) => stacks.push(DeclaredStack { stack, mode }),
         }
     }
     if problems.is_empty() {

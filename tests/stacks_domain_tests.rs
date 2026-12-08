@@ -1,7 +1,6 @@
 use actserve::domain::errors::DomainError;
 use actserve::domain::stacks::{
-    CADDY_CHECK, DeclaredStack, NETWORK_APPLY, NETWORK_CHECK, StackMode, cdn_check_command,
-    parse_stacks,
+    CADDY_CHECK, DeclaredStack, NETWORK_APPLY, NETWORK_CHECK, Stack, StackMode, parse_stacks,
 };
 
 fn problem(text: &str) -> String {
@@ -11,11 +10,8 @@ fn problem(text: &str) -> String {
     }
 }
 
-fn stack(name: &str, mode: StackMode) -> DeclaredStack {
-    DeclaredStack {
-        name: name.into(),
-        mode,
-    }
+fn stack(stack: Stack, mode: StackMode) -> DeclaredStack {
+    DeclaredStack { stack, mode }
 }
 
 #[test]
@@ -23,7 +19,10 @@ fn stacks_keep_file_order_and_skip_comments_blank_lines_and_padding() {
     let got = parse_stacks("stacks.txt", "# c\n\n cdn|run \napi|held\n").unwrap();
     assert_eq!(
         got,
-        [stack("cdn", StackMode::Run), stack("api", StackMode::Held)]
+        [
+            stack(Stack::Cdn, StackMode::Run),
+            stack(Stack::Api, StackMode::Held)
+        ]
     );
 }
 
@@ -59,8 +58,41 @@ fn the_commands_go_through_podman_and_the_user_systemd_units() {
         CADDY_CHECK,
         "systemctl --user is-active --quiet acteble_edge-caddy.service"
     );
+}
+
+#[test]
+fn the_applications_are_stacks_that_may_run_or_be_held() {
+    let got = parse_stacks("stacks.txt", "actif|run\nactedu|run\nactindexer|held\n").unwrap();
     assert_eq!(
-        cdn_check_command(),
-        "systemctl --user is-active --quiet acteble_cdn-minio.service && systemctl --user is-active --quiet acteble_cdn-checkpoint.service"
+        got,
+        [
+            stack(Stack::Actif, StackMode::Run),
+            stack(Stack::Actedu, StackMode::Run),
+            stack(Stack::Actindexer, StackMode::Held),
+        ]
     );
+}
+
+#[test]
+fn each_stack_has_its_name_and_the_check_of_its_user_units() {
+    let active = |unit: &str| format!("systemctl --user is-active --quiet {unit}.service");
+    let cases = [
+        (
+            Stack::Cdn,
+            "cdn",
+            Some(format!(
+                "{} && {}",
+                active("acteble_cdn-minio"),
+                active("acteble_cdn-checkpoint")
+            )),
+        ),
+        (Stack::Api, "api", None),
+        (Stack::Actif, "actif", Some(active("actif-api"))),
+        (Stack::Actedu, "actedu", Some(active("actedu"))),
+        (Stack::Actindexer, "actindexer", Some(active("actindexer"))),
+    ];
+    for (s, name, check) in cases {
+        assert_eq!(s.name(), name);
+        assert_eq!(s.running_check().map(str::to_owned), check, "{name}");
+    }
 }
