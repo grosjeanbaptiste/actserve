@@ -146,7 +146,7 @@ Fichier, module et test retirés (`unported_stack_deploy.rs`, `unported_deploy_t
 
 ## Tranche 3c faite — 2026-11-23
 
-- `actserve edge NAME [--dry-run]` (réseau `acteble_edge`, Caddy) et `actserve stacks NAME [--dry-run]` (`stacks.txt` : cdn run ou held, api held seulement). Les contrôles et la création du réseau sont portés. Démarrer Caddy ou cdn = le déploiement, tranche 4 : `UnportedStackDeploy` ne démarre rien et échoue en le disant (`StackDeployPort` est le point d'accroche de la tranche 4). Aucun passage par `dotfiles`.
+- `actserve edge NAME [--dry-run]` (réseau `acteble_edge`, Caddy) et `actserve stacks NAME [--dry-run]` (`stacks.txt` : cdn, actif, actedu, actindexer run ou held, chacun contrôlé par ses unités utilisateur ; api held seulement, sans contrôle). Seul cdn est démarré par le bootstrap ; une application arrêtée échoue en nommant son déploiement à un commit. Les contrôles et la création du réseau sont portés. Démarrer Caddy ou cdn = le déploiement, tranche 4 : `UnportedStackDeploy` ne démarre rien et échoue en le disant (`StackDeployPort` est le point d'accroche de la tranche 4). Aucun passage par `dotfiles`.
 - Faux ssh seulement ; jamais lancé sur le VPS réel. Mutants tous attrapés (timeouts sur les branches de `main`).
 - Reste de la tranche 3 : composition `bootstrap`/`apply` (reach, harden, runtime, edge, stacks, audit ; 0 seulement si l'audit passe).
 

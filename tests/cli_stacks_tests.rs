@@ -125,3 +125,28 @@ fn usage_errors_and_unknown_names_exit_2() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("nope"));
     }
 }
+
+#[test]
+fn running_applications_are_checked_by_their_units() {
+    let (dir, ssh) = stage(
+        "apps",
+        &format!("FAIL=actedu.service\n{SSH}"),
+        "actif|run\nactindexer|run\nactedu|run\n",
+    );
+    let out = run(&dir, &ssh, &["stacks", "acteble"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let t = text(&out);
+    let lines: Vec<&str> = t.lines().collect();
+    assert!(
+        lines[0].starts_with("stacks actif ") && lines[0].ends_with(" ok"),
+        "{t}"
+    );
+    assert!(
+        lines[1].starts_with("stacks actindexer ") && lines[1].ends_with(" ok"),
+        "{t}"
+    );
+    assert!(
+        lines[2].starts_with("stacks actedu ") && lines[2].contains("not started by the bootstrap"),
+        "{t}"
+    );
+}

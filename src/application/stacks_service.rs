@@ -110,22 +110,21 @@ impl StacksService {
         };
         let mut items = Vec::new();
         for stack in declared {
-            let item: &'static str = if stack.name == "cdn" { "cdn" } else { "api" };
-            if stack.mode == StackMode::Held {
-                items.push(ItemReport {
-                    step: "stacks",
-                    item,
-                    outcome: ItemOutcome::Held,
-                });
-                continue;
-            }
+            let item = stack.stack.name();
+            let check = match (stack.mode, stack.stack.running_check()) {
+                (StackMode::Run, Some(check)) => check,
+                // `parse_stacks` lets only a stack with a check run.
+                _ => {
+                    items.push(ItemReport {
+                        step: "stacks",
+                        item,
+                        outcome: ItemOutcome::Held,
+                    });
+                    continue;
+                }
+            };
             let o = self
-                .start_item(
-                    host.ssh_target(),
-                    stacks::cdn_check_command(),
-                    item,
-                    dry_run,
-                )
+                .start_item(host.ssh_target(), check, item, dry_run)
                 .await?;
             if !push(&mut items, "stacks", item, o) {
                 break;
