@@ -25,8 +25,8 @@ use crate::stack_wiring::stack_deploy;
 type CliResult = Result<ExitCode, Box<dyn std::error::Error>>;
 
 fn state_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    // One source of truth for every tool: actconf decides the root (ACTCONF_STATE_ROOT, then the
-    // deprecated DOTFILES_STATE_ROOT, then ~/machine).
+    // One source of truth for every tool: actconf decides the root (ACTCONF_STATE_ROOT, else
+    // ~/machine).
     Ok(actconf::state_root(&|name| std::env::var_os(name))?)
 }
 
