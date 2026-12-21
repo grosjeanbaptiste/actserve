@@ -63,12 +63,12 @@ async fn test_api_healthcheck() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_server_full_lifecycle() {
+async fn test_api_server_full_lifecycle() {
     let app = setup_test_app();
 
     // 1. Register Server via POST /api/v1/servers
     let create_payload = json!({
-        "name": "srv-bioxus-01",
+        "name": "srv-actserve-01",
         "ip": "192.168.1.50",
         "port": 22,
         "credentials": {
@@ -179,7 +179,7 @@ async fn test_bioxus_api_server_full_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_orchestration_flow() {
+async fn test_api_orchestration_flow() {
     let app = setup_test_app();
 
     // 1. Register and healthcheck server
@@ -302,7 +302,7 @@ async fn test_bioxus_api_orchestration_flow() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_validation_and_not_found() {
+async fn test_api_validation_and_not_found() {
     let app = setup_test_app();
 
     // Invalid server payload
@@ -347,7 +347,7 @@ async fn test_bioxus_api_validation_and_not_found() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_metrics_and_service_management() {
+async fn test_api_metrics_and_service_management() {
     let app = setup_test_app();
 
     // Register and activate server
@@ -360,7 +360,7 @@ async fn test_bioxus_api_metrics_and_service_management() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "bioxus-metrics-node",
+                        "name": "actserve-metrics-node",
                         "ip": "10.0.0.10",
                         "port": 22,
                         "credentials": { "Agent": null },
@@ -453,7 +453,7 @@ async fn test_bioxus_api_metrics_and_service_management() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_drift_and_cancellation() {
+async fn test_api_drift_and_cancellation() {
     let app = setup_test_app();
 
     // Register and activate server
@@ -466,7 +466,7 @@ async fn test_bioxus_api_drift_and_cancellation() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "bioxus-drift-srv",
+                        "name": "actserve-drift-srv",
                         "ip": "10.0.0.11",
                         "port": 22,
                         "credentials": { "Agent": null },
@@ -503,8 +503,8 @@ async fn test_bioxus_api_drift_and_cancellation() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "bioxus-configs",
-                        "url": "https://github.com/myorg/bioxus-configs.git",
+                        "name": "actserve-configs",
+                        "url": "https://github.com/myorg/actserve-configs.git",
                         "target_ref": { "Branch": "main" },
                         "kind": "RawConfig"
                     })
@@ -545,7 +545,7 @@ async fn test_bioxus_api_drift_and_cancellation() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_catalog_and_recipe_application() {
+async fn test_api_catalog_and_recipe_application() {
     let app = setup_test_app();
 
     // 1. GET /api/v1/catalog
@@ -661,7 +661,7 @@ async fn test_bioxus_api_catalog_and_recipe_application() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_multi_repo_stack_endpoints() {
+async fn test_api_multi_repo_stack_endpoints() {
     let app = setup_test_app();
 
     // 1. Register two repositories
@@ -723,7 +723,7 @@ async fn test_bioxus_api_multi_repo_stack_endpoints() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "bioxus-web-stack",
+                        "name": "actserve-web-stack",
                         "description": "Hardening + Podman stack",
                         "entries": [
                             {
@@ -842,7 +842,7 @@ async fn test_bioxus_api_multi_repo_stack_endpoints() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_registry_search_and_preset_installation() {
+async fn test_api_registry_search_and_preset_installation() {
     let app = setup_test_app();
 
     // 1. GET /api/v1/registry/search?keyword=podman
@@ -951,7 +951,7 @@ async fn test_bioxus_api_registry_search_and_preset_installation() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_opentofu_and_ansible_engine_endpoints() {
+async fn test_api_opentofu_and_ansible_engine_endpoints() {
     let app = setup_test_app();
 
     // 1. Register OpenTofu repo
@@ -1093,11 +1093,11 @@ async fn test_bioxus_api_opentofu_and_ansible_engine_endpoints() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "bioxus-node-ansible",
+                        "name": "actserve-node-ansible",
                         "ip": "10.10.10.1",
                         "port": 22,
                         "credentials": "Agent",
-                        "tags": ["prod", "bioxus"]
+                        "tags": ["prod", "actserve"]
                     })
                     .to_string(),
                 ))
@@ -1196,7 +1196,7 @@ async fn test_bioxus_api_opentofu_and_ansible_engine_endpoints() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_crossplane_endpoints() {
+async fn test_api_crossplane_endpoints() {
     let app = setup_test_app();
 
     // 1. POST /api/v1/crossplane/claims
@@ -1211,7 +1211,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
                     json!({
                         "api_version": "database.actserve.io/v1alpha1",
                         "kind": "PostgreSQLInstance",
-                        "name": "bioxus-prod-db",
+                        "name": "actserve-prod-db",
                         "namespace": "production",
                         "composition_ref": "postgres-ha",
                         "parameters": {
@@ -1230,7 +1230,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
     let create_json: Value =
         serde_json::from_slice(&create_res.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
-    assert_eq!(create_json["name"], "bioxus-prod-db");
+    assert_eq!(create_json["name"], "actserve-prod-db");
     assert_eq!(create_json["kind"], "PostgreSQLInstance");
     assert_eq!(create_json["ready"], true);
     assert_eq!(create_json["synced"], true);
@@ -1245,7 +1245,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/v1/crossplane/claims/production/bioxus-prod-db")
+                .uri("/api/v1/crossplane/claims/production/actserve-prod-db")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1255,7 +1255,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
     assert_eq!(get_res.status(), StatusCode::OK);
     let get_json: Value =
         serde_json::from_slice(&get_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(get_json["name"], "bioxus-prod-db");
+    assert_eq!(get_json["name"], "actserve-prod-db");
     assert_eq!(get_json["ready"], true);
 
     // 3. DELETE /api/v1/crossplane/claims/:namespace/:name
@@ -1264,7 +1264,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/v1/crossplane/claims/production/bioxus-prod-db")
+                .uri("/api/v1/crossplane/claims/production/actserve-prod-db")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1313,7 +1313,7 @@ async fn test_bioxus_api_crossplane_endpoints() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_wireguard_endpoints() {
+async fn test_api_wireguard_endpoints() {
     let app = setup_test_app();
 
     // 1. POST /api/v1/wireguard/keypair
@@ -1519,7 +1519,7 @@ async fn test_bioxus_api_wireguard_endpoints() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_dns_and_registrar_endpoints() {
+async fn test_api_dns_and_registrar_endpoints() {
     let app = setup_test_app();
 
     // 1. Check domain availability (GET /api/v1/domains/check)
@@ -1528,7 +1528,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/v1/domains/check?domain=bioxus-platform.org")
+                .uri("/api/v1/domains/check?domain=actserve-platform.org")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1538,7 +1538,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
     assert_eq!(check_res.status(), StatusCode::OK);
     let check_json: Value =
         serde_json::from_slice(&check_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(check_json["domain"], "bioxus-platform.org");
+    assert_eq!(check_json["domain"], "actserve-platform.org");
     assert_eq!(check_json["available"], true);
 
     // 2. Register a domain (POST /api/v1/domains)
@@ -1551,10 +1551,10 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
-                        "domain": "bioxus-platform.org",
+                        "domain": "actserve-platform.org",
                         "provider": "Cloudflare",
                         "contact_name": "DevOps Lead",
-                        "contact_email": "ops@bioxus.org",
+                        "contact_email": "ops@actserve.org",
                         "contact_phone": "+33123456789",
                         "contact_city": "Paris",
                         "contact_country": "France",
@@ -1572,7 +1572,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
     let reg_json: Value =
         serde_json::from_slice(&register_res.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
-    assert_eq!(reg_json["domain"], "bioxus-platform.org");
+    assert_eq!(reg_json["domain"], "actserve-platform.org");
     assert_eq!(reg_json["status"], "Active");
     assert_eq!(reg_json["auto_renew"], true);
 
@@ -1582,7 +1582,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("PUT")
-                .uri("/api/v1/domains/bioxus-platform.org/nameservers")
+                .uri("/api/v1/domains/actserve-platform.org/nameservers")
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1603,7 +1603,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("PUT")
-                .uri("/api/v1/domains/bioxus-platform.org/auto-renew")
+                .uri("/api/v1/domains/actserve-platform.org/auto-renew")
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1624,7 +1624,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/v1/domains/bioxus-platform.org")
+                .uri("/api/v1/domains/actserve-platform.org")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1651,7 +1651,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
-                        "domain": "bioxus-platform.org",
+                        "domain": "actserve-platform.org",
                         "enable_dnssec": true
                     })
                     .to_string(),
@@ -1664,7 +1664,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
     assert_eq!(zone_res.status(), StatusCode::CREATED);
     let zone_json: Value =
         serde_json::from_slice(&zone_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(zone_json["domain"], "bioxus-platform.org");
+    assert_eq!(zone_json["domain"], "actserve-platform.org");
     assert_eq!(zone_json["dnssec_status"], "Enabled");
 
     // 6. Upsert DNS A-Record (POST /api/v1/dns/zones/:domain/records)
@@ -1673,7 +1673,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/dns/zones/bioxus-platform.org/records")
+                .uri("/api/v1/dns/zones/actserve-platform.org/records")
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1704,7 +1704,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/v1/dns/zones/bioxus-platform.org/propagate?record_type=A&expected_value=198.51.100.25")
+                .uri("/api/v1/dns/zones/actserve-platform.org/propagate?record_type=A&expected_value=198.51.100.25")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1714,7 +1714,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
     assert_eq!(prop_res.status(), StatusCode::OK);
     let prop_json: Value =
         serde_json::from_slice(&prop_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(prop_json["domain"], "bioxus-platform.org");
+    assert_eq!(prop_json["domain"], "actserve-platform.org");
     assert_eq!(prop_json["propagated"], true);
 
     // 8. Delete DNS Record (DELETE /api/v1/dns/zones/:domain/records/:id)
@@ -1724,7 +1724,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
             Request::builder()
                 .method("DELETE")
                 .uri(format!(
-                    "/api/v1/dns/zones/bioxus-platform.org/records/{}",
+                    "/api/v1/dns/zones/actserve-platform.org/records/{}",
                     record_id
                 ))
                 .body(Body::empty())
@@ -1737,7 +1737,7 @@ async fn test_bioxus_api_dns_and_registrar_endpoints() {
 }
 
 #[tokio::test]
-async fn test_bioxus_api_bind_server_domain_and_auto_tls() {
+async fn test_api_bind_server_domain_and_auto_tls() {
     let app = setup_test_app();
 
     // 1. Register a server
@@ -1784,7 +1784,7 @@ async fn test_bioxus_api_bind_server_domain_and_auto_tls() {
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
-                        "domain": "app.bioxus.cloud"
+                        "domain": "app.actserve.cloud"
                     })
                     .to_string(),
                 ))
@@ -1796,14 +1796,14 @@ async fn test_bioxus_api_bind_server_domain_and_auto_tls() {
     assert_eq!(bind_res.status(), StatusCode::CREATED);
     let cert_json: Value =
         serde_json::from_slice(&bind_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(cert_json["primary_domain"], "app.bioxus.cloud");
+    assert_eq!(cert_json["primary_domain"], "app.actserve.cloud");
     assert_eq!(cert_json["status"], "Valid");
     assert_eq!(cert_json["challenge_type"], "Dns01");
     assert_eq!(cert_json["days_remaining"], 90);
 }
 
 #[tokio::test]
-async fn test_bioxus_api_complete_orchestration_endpoints() {
+async fn test_api_complete_orchestration_endpoints() {
     let app = setup_test_app();
 
     // 1. Register a server and bring online
@@ -2117,7 +2117,7 @@ async fn test_bioxus_api_complete_orchestration_endpoints() {
                     json!({
                         "server_id": server_id,
                         "required_packages": ["dev-sec-hardening"],
-                        "bound_domain": "app.bioxus.cloud",
+                        "bound_domain": "app.actserve.cloud",
                         "wireguard_enabled": true
                     })
                     .to_string(),

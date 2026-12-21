@@ -107,7 +107,7 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
     );
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 8080));
-    println!("Actserve API for Bioxus UI listening on http://{}", addr);
+    println!("Actserve API listening on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router).await?;

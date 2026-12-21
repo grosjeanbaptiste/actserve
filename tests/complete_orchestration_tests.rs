@@ -144,7 +144,7 @@ async fn test_custom_workflow_pipeline_definition_and_execution() {
             "dns-announce",
             "Publication de l'adresse IP",
             WorkflowAction::DnsRecordUpsert {
-                domain: "bioxus.cloud".to_string(),
+                domain: "actserve.cloud".to_string(),
                 record_type: "A".to_string(),
                 value: "192.168.1.101".to_string(),
             },
@@ -248,7 +248,7 @@ async fn test_declarative_desired_state_reconciliation() {
             "dev-sec-hardening".to_string(),
             "containers-podman".to_string(),
         ],
-        bound_domain: Some("app.bioxus.cloud".to_string()),
+        bound_domain: Some("app.actserve.cloud".to_string()),
         wireguard_enabled: true,
     };
 

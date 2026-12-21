@@ -4,11 +4,11 @@
 [![TDD](https://img.shields.io/badge/methodology-100%25%20Pure%20TDD-brightgreen.svg)](https://en.wikipedia.org/wiki/Test-driven_development)
 [![Tests](https://img.shields.io/badge/tests-79%2F79%20passing-success.svg)](tests/)
 [![Architecture](https://img.shields.io/badge/architecture-Hexagonal%20%28Ports%20%26%20Adapters%29-blue.svg)](#-architecture-hexagonale)
-[![UI](https://img.shields.io/badge/UI-Biorcrux%20Ready-6f42c1.svg)](#-endpoints-api-biorcrux)
+[![API](https://img.shields.io/badge/API-REST%20JSON-6f42c1.svg)](#-endpoints-api-rest)
 
 **Actserve** est un orchestrateur universel en Rust conçu pour l'administration intégrale de serveurs. Il unifie l'ensemble de la chaîne de valeur système et cloud : **noms de domaine (Registrars)**, **zones et enregistrements DNS**, **délivrance de certificats TLS/SSL Let's Encrypt**, **tunnels VPN WireGuard**, moteurs d'automatisation déclarative (**OpenTofu**, **Ansible**, **Crossplane**), et **réutilisation maximale de dépôts d'administration existants** (Ansible Galaxy, LinuxServer.io, collections GitHub Sysadmin & Homelab).
 
-Le projet expose une API REST réactive conçue pour alimenter directement l'interface utilisateur **Biorcrux**, et est développé selon une méthodologie **100% pure TDD (Test-Driven Development)** dans le respect strict des principes de l'**Architecture Hexagonale**.
+Le projet expose une API REST réactive complète ainsi qu'une CLI d'administration VPS, et est développé selon une méthodologie **100% pure TDD (Test-Driven Development)** dans le respect strict des principes de l'**Architecture Hexagonale**.
 
 ---
 
@@ -18,7 +18,7 @@ Le projet expose une API REST réactive conçue pour alimenter directement l'int
 - [🏛️ Architecture Hexagonale](#-architecture-hexagonale)
 - [🚀 Capacités d'Orchestration Intégrale](#-capacités-dorchestration-intégrale)
 - [🧪 Tests TDD (79/79 Passing)](#-tests-tdd-7979-passing)
-- [🌐 Endpoints API Biorcrux](#-endpoints-api-biorcrux)
+- [🌐 Endpoints API REST](#-endpoints-api-rest)
 - [Commandes du VPS](#commandes-du-vps)
 - [🚀 Démarrage Rapide](#-démarrage-rapide)
 - [📄 Licence](#-licence)
@@ -27,7 +27,7 @@ Le projet expose une API REST réactive conçue pour alimenter directement l'int
 
 ```mermaid
 flowchart LR
-    ui["Biorcrux UI (actserve-ui)"] --> api["actserve REST API"]
+    client["CLI / Clients REST"] --> api["actserve REST API"]
     api --> core["hexagonal core (ports)"]
     core --> adapters["adapters"]
 ```
@@ -36,7 +36,7 @@ flowchart LR
 
 ```text
                                +----------------------------+
-                               |         UI Biorcrux          |
+                               |    Clients REST / CLI      |
                                +--------------+-------------+
                                               |
                                               v (REST JSON)
@@ -129,13 +129,13 @@ cargo test
 | [`tests/dns_and_registrar_tests.rs`](tests/dns_and_registrar_tests.rs) | **7** | Enregistrement de domaines, nameservers, zones DNS, types d'enregistrements (A, AAAA, MX, TXT, etc.), TTL, DNSSEC, propagation, certificats TLS et liaison serveur-domaine (`bind_server_domain`). |
 | [`tests/complete_orchestration_tests.rs`](tests/complete_orchestration_tests.rs) | **5** | Pipelines de workflows personnalisés, déploiements de flotte (stratégies Parallel / Rolling), automations planifiées (schedules), logs d'exécution détaillés et réconciliation d'état désiré (auto-healing). |
 | [`tests/application_tests.rs`](tests/application_tests.rs) | **22** | Cas d'usage applicatifs complets : administration, healthchecks, services systemd, rollback, catalogue, registry, stacks, OpenTofu, Ansible, Crossplane, WireGuard. |
-| [`tests/api_bioxus_tests.rs`](tests/api_bioxus_tests.rs) | **15** | Contrats REST complets pour l'UI Biorcrux (codes HTTP 200, 201, 204, 400, 404, 409, 422, endpoints serveurs, domaines, DNS, TLS, moteurs, workflows, flottes, schedules et réconciliation). |
+| [`tests/api_tests.rs`](tests/api_tests.rs) | **15** | Contrats REST complets (codes HTTP 200, 201, 204, 400, 404, 409, 422, endpoints serveurs, domaines, DNS, TLS, moteurs, workflows, flottes, schedules et réconciliation). |
 
 ---
 
-## 🌐 Endpoints API Biorcrux
+## 🌐 Endpoints API REST
 
-L'API REST expose tous les services nécessaires à l'interface d'administration **Biorcrux** :
+L'API REST expose tous les services d'administration et d'orchestration d'**Actserve** :
 
 ### 🖥️ Administration du Serveur & Liaison de Domaine
 | Méthode | Route | Description |
@@ -277,7 +277,7 @@ flowchart LR
 cargo run            # binaire `actserve` (src/main.rs)
 ```
 
-Le port est fixé dans `src/main.rs` (`SocketAddr` `0.0.0.0:8080`, non configurable). Actserve écoute sur `http://0.0.0.0:8080` avec les en-têtes CORS permissifs configurés pour les connexions depuis l'UI **Biorcrux**.
+Le port est fixé dans `src/main.rs` (`SocketAddr` `127.0.0.1:8080`, loopback uniquement, sans CORS permissif).
 
 ### Exemples d'appels cURL
 
@@ -285,7 +285,7 @@ Le port est fixé dans `src/main.rs` (`SocketAddr` `0.0.0.0:8080`, non configura
 ```bash
 curl -X POST http://localhost:8080/api/v1/servers/550e8400-e29b-41d4-a716-446655440000/bind-domain \
   -H "Content-Type: application/json" \
-  -d '{"domain": "app.bioxus.cloud"}'
+  -d '{"domain": "app.actserve.cloud"}'
 ```
 
 **2. Enregistrer un nom de domaine via le Registrar :**
@@ -296,7 +296,7 @@ curl -X POST http://localhost:8080/api/v1/domains \
     "domain": "mon-domaine.org",
     "provider": "Cloudflare",
     "contact_name": "DevOps Lead",
-    "contact_email": "ops@biorcrux.org",
+    "contact_email": "ops@actserve.org",
     "contact_phone": "+33123456789",
     "contact_city": "Paris",
     "contact_country": "France",

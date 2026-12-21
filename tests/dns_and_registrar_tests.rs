@@ -220,7 +220,7 @@ async fn test_registrar_service_domain_registration_and_nameservers() {
     assert!(available);
 
     let contact =
-        ContactInfo::new("DevOps", "ops@bioxus.io", "+33.60000000", "Paris", "FR").unwrap();
+        ContactInfo::new("DevOps", "ops@actserve.io", "+33.60000000", "Paris", "FR").unwrap();
     let ns = NameserverConfig::new(vec![
         "ns1.cloudflare.com".to_string(),
         "ns2.cloudflare.com".to_string(),

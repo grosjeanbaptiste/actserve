@@ -89,7 +89,7 @@ pub fn create_router_full(
 
     Router::new()
         .route("/api/v1/health", get(health_check))
-        // Server administration routes (for Biorcrux UI)
+        // Server administration routes
         .route("/api/v1/servers", post(register_server).get(list_servers))
         .route("/api/v1/servers/{id}", get(get_server))
         .route("/api/v1/servers/{id}/health", post(health_check_server))
@@ -155,7 +155,7 @@ pub fn create_router_full(
             "/api/v1/orchestrations/reconcile",
             post(reconcile_server_state_handler),
         )
-        // Custom Workflow Pipelines (for Biorcrux)
+        // Custom Workflow Pipelines
         .route(
             "/api/v1/workflows",
             post(create_workflow_handler).get(list_workflows_handler),
@@ -165,7 +165,7 @@ pub fn create_router_full(
             "/api/v1/workflows/{id}/execute",
             post(execute_workflow_handler),
         )
-        // Scheduled Automations (for Biorcrux)
+        // Scheduled Automations
         .route(
             "/api/v1/schedules",
             post(create_schedule_handler).get(list_schedules_handler),
@@ -175,12 +175,12 @@ pub fn create_router_full(
             get(get_schedule_handler).delete(delete_schedule_handler),
         )
         .route("/api/v1/schedules/{id}/run", post(run_schedule_handler))
-        // OpenTofu orchestration routes (for Biorcrux)
+        // OpenTofu orchestration routes
         .route("/api/v1/tofu/plan", post(plan_tofu_handler))
         .route("/api/v1/tofu/apply", post(apply_tofu_handler))
         .route("/api/v1/tofu/destroy", post(destroy_tofu_handler))
         .route("/api/v1/tofu/state/{repo_id}", get(get_tofu_state_handler))
-        // Ansible execution routes (for Biorcrux)
+        // Ansible execution routes
         .route(
             "/api/v1/servers/{id}/ansible/playbook",
             post(run_ansible_playbook_handler),
@@ -193,7 +193,7 @@ pub fn create_router_full(
             "/api/v1/servers/{id}/ansible/facts",
             get(gather_ansible_facts_handler),
         )
-        // Crossplane Control Plane orchestration routes (for Biorcrux)
+        // Crossplane Control Plane orchestration routes
         .route(
             "/api/v1/crossplane/claims",
             post(apply_crossplane_claim_handler),
@@ -210,7 +210,7 @@ pub fn create_router_full(
             "/api/v1/crossplane/providers",
             get(list_crossplane_providers_handler),
         )
-        // WireGuard VPN administration routes (for Biorcrux)
+        // WireGuard VPN administration routes
         .route(
             "/api/v1/servers/{id}/wireguard",
             post(configure_wireguard_handler),
@@ -231,7 +231,7 @@ pub fn create_router_full(
             "/api/v1/wireguard/keypair",
             post(generate_wireguard_keypair_handler),
         )
-        // Domain Registrar orchestration routes (for Biorcrux)
+        // Domain Registrar orchestration routes
         .route("/api/v1/domains/check", get(check_availability_handler))
         .route(
             "/api/v1/domains",
@@ -246,7 +246,7 @@ pub fn create_router_full(
             "/api/v1/domains/{domain}/auto-renew",
             put(set_auto_renew_handler),
         )
-        // DNS Zone and Record management routes (for Biorcrux)
+        // DNS Zone and Record management routes
         .route(
             "/api/v1/dns/zones",
             post(create_dns_zone_handler).get(list_dns_zones_handler),
@@ -264,7 +264,7 @@ pub fn create_router_full(
             "/api/v1/dns/zones/{domain}/propagate",
             get(verify_dns_propagation_handler),
         )
-        // Domain binding & TLS orchestration for Servers (for Biorcrux)
+        // Domain binding & TLS orchestration for Servers
         .route(
             "/api/v1/servers/{id}/bind-domain",
             post(bind_server_domain_handler),

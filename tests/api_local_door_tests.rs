@@ -1,8 +1,8 @@
 // The HTTP API commands real servers over SSH (`POST /api/v1/servers/{id}/execute`,
 // `/reboot`, ...) and has no login. Its only door is the network, so the door
 // must refuse what a web page can send: any request carrying `Origin`, and any
-// request whose `Host` is not loopback (DNS rebinding). A CLI or the Bioxus
-// desktop client sends neither. Red before: `create_router` answers all of
+// request whose `Host` is not loopback (DNS rebinding). A local CLI or API
+// client sends neither. Red before: `create_router` answers all of
 // these 200, so each refusal assertion below fails with 200 != 403.
 
 use axum::{
