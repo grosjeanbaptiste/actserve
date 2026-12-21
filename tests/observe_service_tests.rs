@@ -181,3 +181,25 @@ async fn resources_on_the_wrong_host_runs_nothing() {
     assert_eq!(exit_code(&run), 3);
     assert!(calls.0.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn ps_and_logs_support_application_stacks() {
+    let (s, calls) = service(Probe(Ok("h1")), Some(0), Some(0));
+    s.ps("a", Stack::Actif).await.unwrap();
+    s.ps("a", Stack::Actedu).await.unwrap();
+    s.ps("a", Stack::Actindexer).await.unwrap();
+    s.logs("a", Stack::Actif, None).await.unwrap();
+    s.logs("a", Stack::Actedu, None).await.unwrap();
+    s.logs("a", Stack::Actindexer, None).await.unwrap();
+    assert_eq!(
+        calls.0.lock().unwrap().as_slice(),
+        [
+            "shell ta podman ps --filter name=actif-api",
+            "shell ta podman ps --filter name=actedu",
+            "shell ta systemctl --user status --no-pager actindexer.service",
+            "tty ta journalctl --user -u actif-api.service -f -n 100",
+            "tty ta journalctl --user -u actedu.service -f -n 100",
+            "tty ta journalctl --user -u actindexer.service -f -n 100",
+        ]
+    );
+}
