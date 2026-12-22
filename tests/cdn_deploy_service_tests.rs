@@ -160,7 +160,7 @@ async fn a_deploy_runs_every_step_in_order_and_cleans_the_env_file() {
     );
     assert_eq!(
         l[4],
-        "copy ta /src/cdn/quadlet/minio-health.sh -> /opt/acteble/cdn"
+        "copy ta /src/cdn/quadlet/minio-health.sh,/src/cdn/quadlet/checkpoint-health.sh -> /opt/acteble/cdn"
     );
     assert!(
         l[5].contains("systemctl --user start acteble_edge-network.service"),

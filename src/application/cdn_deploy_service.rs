@@ -9,7 +9,7 @@ use crate::application::{
 };
 use crate::domain::{
     cdn::{
-        CDN_ENV_PATH, CDN_HEALTH_SCRIPT, CDN_SECRET, CDN_UNIT_DIR, CDN_UNIT_FILES, geo_script,
+        CDN_ENV_PATH, CDN_HEALTH_SCRIPTS, CDN_SECRET, CDN_UNIT_DIR, CDN_UNIT_FILES, geo_script,
         network_command, prepare_command, start_script,
     },
     deploy::GHCR_SECRET,
@@ -92,8 +92,8 @@ impl CdnDeployService {
         dry_run: bool,
     ) -> Result<Vec<ItemReport>, DomainError> {
         let units: Vec<PathBuf> = CDN_UNIT_FILES.iter().map(|f| cdn_dir.join(f)).collect();
-        let script = cdn_dir.join(CDN_HEALTH_SCRIPT);
-        let wanted: Vec<PathBuf> = units.iter().cloned().chain([script.clone()]).collect();
+        let scripts: Vec<PathBuf> = CDN_HEALTH_SCRIPTS.iter().map(|f| cdn_dir.join(f)).collect();
+        let wanted: Vec<PathBuf> = units.iter().chain(scripts.iter()).cloned().collect();
         if let Some(file) = self.copy.missing(&wanted).await.first() {
             return Err(DomainError::ValidationError(format!(
                 "cdn-deploy: {} not found (set ACTEBLE_CDN_DIR)",
@@ -107,7 +107,7 @@ impl CdnDeployService {
             }
             return Ok(items);
         }
-        self.run(&mut items, target, &units, &script).await;
+        self.run(&mut items, target, &units, &scripts).await;
         Ok(items)
     }
 
@@ -117,7 +117,7 @@ impl CdnDeployService {
         items: &mut Vec<ItemReport>,
         target: &str,
         units: &[PathBuf],
-        script: &Path,
+        scripts: &[PathBuf],
     ) {
         let (ghcr, env) = match self.read_secrets().await {
             Ok(both) => both,
@@ -132,10 +132,7 @@ impl CdnDeployService {
         }
         let mut copied = self.copy.copy(target, units, CDN_UNIT_DIR).await;
         if copied.as_ref().is_ok_and(|o| o.code == Some(0)) {
-            copied = self
-                .copy
-                .copy(target, &[script.to_path_buf()], Stack::Cdn.dir())
-                .await;
+            copied = self.copy.copy(target, scripts, Stack::Cdn.dir()).await;
         }
         if !push(items, STEP, "copy", outcome(copied)) {
             return;

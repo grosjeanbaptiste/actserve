@@ -23,9 +23,9 @@ pub const CDN_UNIT_FILES: [&str; 11] = [
     "quadlet/acteble_cdn-geo-builder.kube",
     "quadlet/acteble_cdn-geo-builder.yaml",
 ];
-/// The health script the MinIO unit mounts from the stack directory.
-pub const CDN_HEALTH_SCRIPT: &str = "quadlet/minio-health.sh";
-const CDN_IMAGE: &str = "ghcr.io/acteble/acteble_cdn:latest";
+/// The health scripts mounted read-only from the stack directory.
+pub const CDN_HEALTH_SCRIPTS: [&str; 2] =
+    ["quadlet/minio-health.sh", "quadlet/checkpoint-health.sh"];
 const MC_IMAGE: &str = "cgr.dev/chainguard/minio-client@sha256:10388d580a724f356b94c9b2631b5a179039cabe8c76e9b37d86ed007d569b05";
 const GEO_PREFIX: &str = "local/acteble-files/geo";
 
@@ -45,25 +45,21 @@ pub fn network_command() -> String {
     )
 }
 
-/// Pull the image, put the env file's values in Podman secrets (read by the units, never in a
-/// unit file; `acteble-cdn` is a Kubernetes `v1.Secret` for the `.kube` units, the others are
-/// plain values for the one-shot units), then restart the units. The env file is on the server's tmpfs.
+/// Pull the pinned image declared by the deployed checkpoint manifest, put the env file's values
+/// in the Kubernetes `v1.Secret` `acteble-cdn` (read by all `.kube` units, never in a unit file),
+/// then restart the units. The env file is on the server's tmpfs.
 pub fn start_script() -> String {
     format!(
         "set -e\n\
          set -a && . {CDN_ENV_PATH} && set +a\n\
-         podman pull {CDN_IMAGE}\n\
-         secret() {{ printf %s \"$2\" | podman secret create --replace \"$1\" -; }}\n\
+         cdn_image=$(awk '/^[[:space:]]*image:[[:space:]]*/ {{print $2; exit}}' \"$HOME/{CDN_UNIT_DIR}/acteble_cdn-checkpoint.yaml\")\n\
+         [ -n \"$cdn_image\" ]\n\
+         podman pull \"$cdn_image\"\n\
          b64() {{ printf %s \"$1\" | base64 | tr -d '\\n'; }}\n\
          {{ printf 'apiVersion: v1\\nkind: Secret\\nmetadata:\\n  name: acteble-cdn\\ndata:\\n  minio_root_user: %s\\n  minio_root_password: %s\\n  token_secret: %s\\n  manifest_publisher_key_id: %s\\n' \"$(b64 \"$MINIO_ROOT_USER\")\" \"$(b64 \"$MINIO_ROOT_PASSWORD\")\" \"$(b64 \"$CDN_TOKEN_SECRET\")\" \"$(b64 \"$CDN_MANIFEST_PUBLISHER_KEY_ID\")\"; \
          [ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || printf '  manifest_signing_key: %s\\n' \"$(b64 \"$CDN_MANIFEST_SIGNING_KEY\")\"; }} | podman secret create --replace acteble-cdn -\n\
          mkdir -p \"$HOME/.config/containers/containers.conf.d\"\n\
          printf '[containers]\\ndefault_ulimits = [\"nofile=262144:262144\"]\\n' > \"$HOME/.config/containers/containers.conf.d/acteble-cdn.conf\"\n\
-         secret acteble_cdn_minio_root_user \"$MINIO_ROOT_USER\"\n\
-         secret acteble_cdn_minio_root_password \"$MINIO_ROOT_PASSWORD\"\n\
-         secret acteble_cdn_token_secret \"$CDN_TOKEN_SECRET\"\n\
-         secret acteble_cdn_manifest_publisher_key_id \"$CDN_MANIFEST_PUBLISHER_KEY_ID\"\n\
-         [ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || secret acteble_cdn_manifest_signing_key \"$CDN_MANIFEST_SIGNING_KEY\"\n\
          systemctl --user daemon-reload\n\
          systemctl --user restart acteble_cdn-minio.service acteble_cdn-checkpoint.service"
     )

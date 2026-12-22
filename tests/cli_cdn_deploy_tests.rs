@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use actserve::domain::cdn::{CDN_HEALTH_SCRIPT, CDN_UNIT_FILES};
+use actserve::domain::cdn::{CDN_HEALTH_SCRIPTS, CDN_UNIT_FILES};
 
 fn script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -18,7 +18,7 @@ impl Env {
         let dir = std::env::temp_dir().join(format!("actserve-cdn-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("cdn/quadlet")).unwrap();
         std::fs::write(dir.join("servers.txt"), "acteble|api.acteble|host-1\n").unwrap();
-        for f in CDN_UNIT_FILES.iter().chain([&CDN_HEALTH_SCRIPT]) {
+        for f in CDN_UNIT_FILES.iter().chain(CDN_HEALTH_SCRIPTS.iter()) {
             std::fs::write(dir.join("cdn").join(f), "x").unwrap();
         }
         script(&dir.join("ssh"), SSH);

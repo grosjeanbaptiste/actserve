@@ -1,6 +1,6 @@
 //! The CDN deploy: names and the commands run on the server.
 use actserve::domain::cdn::{
-    CDN_ENV_PATH, CDN_HEALTH_SCRIPT, CDN_SECRET, CDN_UNIT_DIR, CDN_UNIT_FILES, geo_script,
+    CDN_ENV_PATH, CDN_HEALTH_SCRIPTS, CDN_SECRET, CDN_UNIT_DIR, CDN_UNIT_FILES, geo_script,
     network_command, prepare_command, start_script,
 };
 
@@ -37,7 +37,10 @@ fn the_units_are_the_quadlet_files_of_the_cdn_repository_and_land_in_the_user_un
             "quadlet/acteble_cdn-geo-builder.yaml",
         ]
     );
-    assert_eq!(CDN_HEALTH_SCRIPT, "quadlet/minio-health.sh");
+    assert_eq!(
+        CDN_HEALTH_SCRIPTS,
+        ["quadlet/minio-health.sh", "quadlet/checkpoint-health.sh"]
+    );
 }
 
 #[test]
@@ -55,24 +58,14 @@ fn the_start_creates_the_podman_secrets_from_the_env_then_restarts_the_units() {
         s.starts_with("set -e\nset -a && . /dev/shm/acteble-cdn.env && set +a\n"),
         "{s}"
     );
+    // Pulls the exact pinned image declared by the deployed checkpoint manifest (never :latest).
     assert!(
-        s.contains("podman pull ghcr.io/acteble/acteble_cdn:latest\n"),
+        s.contains("$HOME/.config/containers/systemd/acteble_cdn-checkpoint.yaml"),
         "{s}"
     );
-    for (var, secret) in [
-        ("MINIO_ROOT_USER", "acteble_cdn_minio_root_user"),
-        ("MINIO_ROOT_PASSWORD", "acteble_cdn_minio_root_password"),
-        ("CDN_TOKEN_SECRET", "acteble_cdn_token_secret"),
-        (
-            "CDN_MANIFEST_PUBLISHER_KEY_ID",
-            "acteble_cdn_manifest_publisher_key_id",
-        ),
-    ] {
-        assert!(
-            s.contains(&format!("secret {secret} \"${var}\"\n")),
-            "{secret}: {s}"
-        );
-    }
+    assert!(s.contains("[ -n \"$cdn_image\" ]\n"), "{s}");
+    assert!(s.contains("podman pull \"$cdn_image\"\n"), "{s}");
+    assert!(!s.contains(":latest"), "{s}");
     // The `.kube` units read one `v1.Secret`, values in base64 (any byte survives YAML).
     assert!(
         s.contains("podman secret create --replace acteble-cdn -\n"),
@@ -92,20 +85,22 @@ fn the_start_creates_the_podman_secrets_from_the_env_then_restarts_the_units() {
         s.contains("[ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || printf '  manifest_signing_key: %s\\n' \"$(b64 \"$CDN_MANIFEST_SIGNING_KEY\")\""),
         "{s}"
     );
+    // Legacy per-key Podman secrets from the `.container` era are gone.
+    for legacy in [
+        "acteble_cdn_minio_root_user",
+        "acteble_cdn_minio_root_password",
+        "acteble_cdn_token_secret",
+        "acteble_cdn_manifest_publisher_key_id",
+        "acteble_cdn_manifest_signing_key",
+    ] {
+        assert!(!s.contains(legacy), "{legacy}: {s}");
+    }
     // A Pod has no ulimit: the geo builder's open-files limit is the host's containers.conf.
     assert!(
         s.contains("default_ulimits = [\"nofile=262144:262144\"]"),
         "{s}"
     );
     assert!(s.contains("containers.conf.d/acteble-cdn.conf"), "{s}");
-    assert!(
-        s.contains("[ -z \"$CDN_MANIFEST_SIGNING_KEY\" ] || secret acteble_cdn_manifest_signing_key \"$CDN_MANIFEST_SIGNING_KEY\"\n"),
-        "{s}"
-    );
-    assert!(
-        s.contains("secret() { printf %s \"$2\" | podman secret create --replace \"$1\" -; }\n"),
-        "{s}"
-    );
     assert!(
         s.trim_end().ends_with(
             "systemctl --user daemon-reload\nsystemctl --user restart acteble_cdn-minio.service acteble_cdn-checkpoint.service"
