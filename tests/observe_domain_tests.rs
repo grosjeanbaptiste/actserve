@@ -19,19 +19,29 @@ fn resources_reads_cpu_memory_disk_and_the_memory_of_every_container() {
 }
 
 #[test]
-fn the_known_stacks_are_api_cdn_and_edge() {
+fn the_known_stacks_include_core_and_application_stacks() {
     assert_eq!(Stack::parse("api").unwrap(), Stack::Api);
     assert_eq!(Stack::parse("cdn").unwrap(), Stack::Cdn);
     assert_eq!(Stack::parse("edge").unwrap(), Stack::Edge);
+    assert_eq!(Stack::parse("actif").unwrap(), Stack::Actif);
+    assert_eq!(Stack::parse("actedu").unwrap(), Stack::Actedu);
+    assert_eq!(Stack::parse("actindexer").unwrap(), Stack::Actindexer);
 }
 
 #[test]
 fn an_unknown_stack_is_a_validation_error_naming_it() {
     let e = Stack::parse("nope").unwrap_err().to_string();
-    assert!(
-        e.contains("nope") && e.contains("api") && e.contains("cdn") && e.contains("edge"),
-        "{e}"
-    );
+    for expected in [
+        "nope",
+        "api",
+        "cdn",
+        "edge",
+        "actif",
+        "actedu",
+        "actindexer",
+    ] {
+        assert!(e.contains(expected), "{expected}: {e}");
+    }
 }
 
 #[test]
@@ -39,9 +49,15 @@ fn each_stack_has_its_directory_and_default_service() {
     assert_eq!(Stack::Api.dir(), "/opt/acteble/api");
     assert_eq!(Stack::Cdn.dir(), "/opt/acteble/cdn");
     assert_eq!(Stack::Edge.dir(), "/opt/acteble/edge");
+    assert_eq!(Stack::Actif.dir(), "/opt/acteble/actif");
+    assert_eq!(Stack::Actedu.dir(), "/opt/acteble/actedu");
+    assert_eq!(Stack::Actindexer.dir(), "/opt/acteble/actindexer");
     assert_eq!(Stack::Api.default_service(), "api");
     assert_eq!(Stack::Cdn.default_service(), "cdn_checkpoint");
     assert_eq!(Stack::Edge.default_service(), "caddy");
+    assert_eq!(Stack::Actif.default_service(), "api");
+    assert_eq!(Stack::Actedu.default_service(), "actedu");
+    assert_eq!(Stack::Actindexer.default_service(), "actindexer");
 }
 
 #[test]
@@ -50,7 +66,7 @@ fn the_edge_dir_is_the_one_edge_status_already_uses() {
 }
 
 #[test]
-fn ps_lists_the_podman_containers_of_the_stack() {
+fn ps_lists_the_podman_containers_or_user_unit_of_the_stack() {
     assert_eq!(
         ps_command(Stack::Cdn),
         "podman ps --filter name=acteble_cdn"
@@ -62,6 +78,15 @@ fn ps_lists_the_podman_containers_of_the_stack() {
     assert_eq!(
         ps_command(Stack::Edge),
         "podman ps --filter name=acteble_edge"
+    );
+    assert_eq!(
+        ps_command(Stack::Actif),
+        "podman ps --filter name=actif-api"
+    );
+    assert_eq!(ps_command(Stack::Actedu), "podman ps --filter name=actedu");
+    assert_eq!(
+        ps_command(Stack::Actindexer),
+        "systemctl --user status --no-pager actindexer.service"
     );
 }
 
@@ -82,6 +107,22 @@ fn logs_follow_the_last_hundred_lines_of_the_unit_of_the_service() {
     assert_eq!(
         logs_command(Stack::Edge, "caddy").unwrap(),
         "journalctl --user -u acteble_edge-caddy.service -f -n 100"
+    );
+    assert_eq!(
+        logs_command(Stack::Actif, "api").unwrap(),
+        "journalctl --user -u actif-api.service -f -n 100"
+    );
+    assert_eq!(
+        logs_command(Stack::Actif, "actif-api").unwrap(),
+        "journalctl --user -u actif-api.service -f -n 100"
+    );
+    assert_eq!(
+        logs_command(Stack::Actedu, "actedu").unwrap(),
+        "journalctl --user -u actedu.service -f -n 100"
+    );
+    assert_eq!(
+        logs_command(Stack::Actindexer, "actindexer").unwrap(),
+        "journalctl --user -u actindexer.service -f -n 100"
     );
 }
 

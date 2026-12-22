@@ -189,3 +189,39 @@ fn logs_edge_follow_the_caddy_unit_by_default() {
         "{c}"
     );
 }
+
+#[test]
+fn ps_and_logs_work_for_actif_actedu_and_actindexer() {
+    let (dir, ssh) = stage("apps", SSH);
+    for (args, expected) in [
+        (
+            &["ps", "acteble", "actif"][..],
+            "podman ps --filter name=actif-api",
+        ),
+        (
+            &["ps", "acteble", "actedu"][..],
+            "podman ps --filter name=actedu",
+        ),
+        (
+            &["ps", "acteble", "actindexer"][..],
+            "systemctl --user status --no-pager actindexer.service",
+        ),
+        (
+            &["logs", "acteble", "actif"][..],
+            "journalctl --user -u actif-api.service -f -n 100",
+        ),
+        (
+            &["logs", "acteble", "actedu"][..],
+            "journalctl --user -u actedu.service -f -n 100",
+        ),
+        (
+            &["logs", "acteble", "actindexer"][..],
+            "journalctl --user -u actindexer.service -f -n 100",
+        ),
+    ] {
+        let out = run(&dir, &ssh, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?} {out:?}");
+        let seen = calls(&ssh);
+        assert!(seen.contains(expected), "{args:?}: {seen}");
+    }
+}

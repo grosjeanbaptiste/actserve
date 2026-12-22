@@ -87,8 +87,9 @@ hand-run `ssh` for a reading. Measured gaps on 2026-11-26 (read-only, `podman ps
 | `acteble_cdn-minio`, `acteble_cdn-checkpoint` | `cdn-deploy`, `ps cdn`, `logs cdn` | none |
 | `acteble_edge-caddy`, network `acteble_edge` | `edge-deploy`, `edge-status`, `edge-backup` | none (`ps edge`, `logs edge`: #53) |
 | `acteble_api` stack (postgres, redis, minio, api) | `deploy`, `rollback`, `rotate`, `ps api`, `logs api` | not deployed yet on Podman; no `dev` instance |
-| `actif-api` (up, 256 MiB, 1 cpu, `.kube` unit) | `actif-deploy NAME COMMIT [--dry-run]` (#60, ADR-139) | built for real on the VPS never yet through the verb; unit and manifest ship in `Actif` `quadlet/` (Actif#5, open); the build needs 2 GiB of free memory (guard, exit 5) |
-| CPU, memory, disk of the server | none (only `ssh_executor`, for the web API) | `actserve resources NAME`, slice 1, branch `feat/resources-verb` |
+| `actif-api` (up, 256 MiB, 1 cpu, `.kube` unit) | `actif-deploy NAME COMMIT [--dry-run]` (#60, ADR-139), `ps actif`, `logs actif` | built for real on the VPS never yet through the verb; unit and manifest ship in `Actif` `quadlet/` (Actif#5, open); the build needs 2 GiB of free memory (guard, exit 5) |
+| `actedu` (`.kube`), `actindexer` (user unit) | `stacks`, `ps actedu\|actindexer`, `logs actedu\|actindexer` | no deploy verb yet |
+| CPU, memory, disk of the server | `actserve resources NAME` | none |
 | Host hardening, runtime | `harden`, `runtime`, `stacks` | none known |
 
 Next slice: then the `prod`/`dev` instance argument for the API (VPS: 2 vCPU, 3.9 GiB RAM, no swap, 79 GB free;

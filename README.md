@@ -261,7 +261,7 @@ flowchart LR
 | Besoin | Verbe |
 |---|---|
 | Préparer un serveur | `runtime`, `harden`, `bootstrap`, `apply`, `stacks`, `edge` |
-| Lire l'état | `status`, `audit`, `edge-audit`, `ps NAME api\|cdn\|edge`, `logs`, `resources`, `edge-status` |
+| Lire l'état | `status`, `audit`, `edge-audit`, `ps NAME api\|cdn\|edge\|actif\|actedu\|actindexer`, `logs`, `resources`, `edge-status` |
 | Déployer | `edge-deploy`, `cdn-deploy`, `deploy`, `rollback`, `actif-deploy NAME COMMIT` (build sur l'hôte, garde 2048 MiB), `cdn-build-geo` |
 | Secrets | `rotate NAME jwt\|postgres\|minio\|all` |
 | Sauvegarder et déplacer | `edge-backup NAME [DIR]`, `volume-backup NAME VOLUME [DIR]`, `volume-restore NAME VOLUME ARCHIVE` (refuse un volume utilisé ou non vide) |
