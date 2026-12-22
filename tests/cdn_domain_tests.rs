@@ -129,6 +129,10 @@ fn the_geo_prefix_is_opened_by_a_throwaway_read_only_client_with_retries() {
         s.contains("anonymous set download local/acteble-files/geo"),
         "{s}"
     );
+    assert!(
+        s.contains("anonymous set download local/acteble-files/cdn"),
+        "{s}"
+    );
     assert!(s.contains("for i in 1 2 3 4 5 6 7 8 9 10"), "{s}");
     assert!(s.trim_end().ends_with("exit 1"), "{s}");
 }

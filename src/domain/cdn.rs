@@ -28,6 +28,7 @@ pub const CDN_HEALTH_SCRIPTS: [&str; 2] =
     ["quadlet/minio-health.sh", "quadlet/checkpoint-health.sh"];
 const MC_IMAGE: &str = "cgr.dev/chainguard/minio-client@sha256:10388d580a724f356b94c9b2631b5a179039cabe8c76e9b37d86ed007d569b05";
 const GEO_PREFIX: &str = "local/acteble-files/geo";
+const CDN_PREFIX: &str = "local/acteble-files/cdn";
 
 pub fn prepare_command() -> String {
     format!(
@@ -65,15 +66,18 @@ pub fn start_script() -> String {
     )
 }
 
-/// Opens anonymous download on the geo prefix only. The credentials come from
-/// the env file into the environment of a throwaway read-only client on the
-/// stack's network; none is an argument. Retried: the store may still be starting.
+/// Opens anonymous download on the `geo/` and `cdn/` prefixes on the private MinIO network
+/// (`geo/` is read directly by `api.caddy`; `cdn/` is read anonymously by `cdn.caddy` only after
+/// `forward_auth` validates the bearer token and strips `Authorization`). The credentials come from
+/// the env file into the environment of a throwaway read-only client on the stack's network; none
+/// is an argument. Retried: the store may still be starting.
 pub fn geo_script() -> String {
     format!(
         "set -a && . {CDN_ENV_PATH} && set +a\n\
          export MC_HOST_local=\"http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@cdn-minio:9000\"\n\
          for i in 1 2 3 4 5 6 7 8 9 10; do\n\
-         podman run --rm --network acteble_cdn -e MC_HOST_local --cap-drop ALL --read-only --tmpfs /tmp {MC_IMAGE} --config-dir /tmp/.mc anonymous set download {GEO_PREFIX} && exit 0\n\
+         podman run --rm --network acteble_cdn -e MC_HOST_local --cap-drop ALL --read-only --tmpfs /tmp {MC_IMAGE} --config-dir /tmp/.mc anonymous set download {GEO_PREFIX} && \
+         podman run --rm --network acteble_cdn -e MC_HOST_local --cap-drop ALL --read-only --tmpfs /tmp {MC_IMAGE} --config-dir /tmp/.mc anonymous set download {CDN_PREFIX} && exit 0\n\
          sleep 3\n\
          done\n\
          exit 1"
