@@ -3,6 +3,7 @@ pub mod ansible_engine;
 pub mod crossplane_engine;
 pub mod declared_data;
 pub mod dns_provider;
+pub mod dns_zone_records;
 pub mod edge_audit;
 pub mod git_provider;
 pub mod hostname_probe;

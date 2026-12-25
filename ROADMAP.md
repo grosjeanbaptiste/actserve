@@ -97,7 +97,7 @@ measure with `resources` after the first real API deploy).
 
 ## Moving the VPS to another provider (ADR-139, proposed 2026-11-30)
 
-Data: `volume-backup` and `volume-restore` are done (#58). Everything else is recreated by the deploy verbs. Left, in order: a rehearsal on the copy of the VPS planned for the load test (this is also what accepts ADR-139); a DNS cutover verb (lower the TTL, freeze writes, restore, repoint, check, keep a way back); server creation stays manual until the provider is chosen. Postgres backup waits for the `acteble_api` stack to run on Podman.
+Data: `volume-backup` and `volume-restore` are done (#58). Everything else is recreated by the deploy verbs. Left, in order: a rehearsal on the copy of the VPS planned for the load test (this is also what accepts ADR-139); a DNS cutover verb built on `dns-push FILE` (done 2026-12-25, ADR-187: a TOML zone file, diff computed in Rust, applied through the Cloudflare API) that will lower the TTL, freeze writes, restore, repoint, check, keep a way back); server creation stays manual until the provider is chosen. Postgres backup waits for the `acteble_api` stack to run on Podman.
 
 ## Capacity target: one million simultaneous users (owner, 2026-11-26)
 
@@ -147,3 +147,8 @@ paths were removed from `acteble_edge` (acteble_edge#5), `acteble_cdn` (acteble_
 build workflow (acteble_api#39). Checked on the VPS 2026-11-30 (read only): `acteble_cdn-minio.kube`,
 `acteble_cdn-checkpoint.kube`, `actif-api.kube`, `actedu.kube` and `acteble_edge-caddy.container` run
 (the edge reads `Caddyfile.socket`); no Docker; the `acteble_api` stack is not deployed.
+
+## Nothing project-specific in actserve (owner, 2026-12-25)
+
+actserve runs operations for any project; data that belongs to one project (zone names, secret names, repository paths) lives in that project and is passed in. Done for the DNS verbs (ADR-187). Left: `edge_cli.rs` defaults `ACTEBLE_EDGE_DIR` to `~/Source/Acteble/acteble_edge`, and the `edge-*`, `cdn-*` and `actif-deploy` verbs still assume Acteble's layout; to be listed and moved out, test first.
+

@@ -53,6 +53,8 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
             return actserve::geo_build_cli::run_cdn_build_geo(&args[1..]).await;
         }
         Some("cdn-deploy") => return actserve::cdn_cli::run_cdn_deploy(&args[1..]).await,
+        Some("dns-preview") => return actserve::dns_cli::run_dns_preview(&args[1..]).await,
+        Some("dns-push") => return actserve::dns_cli::run_dns_push(&args[1..]).await,
         Some("edge-deploy") => return actserve::edge_cli::run_edge_deploy(&args[1..]).await,
         Some("edge-status") => return actserve::observe_cli::run_edge_status(&args[1..]).await,
         _ => {}
