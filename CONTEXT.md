@@ -1,4 +1,13 @@
-# actserve — état au 2026-11-30
+# actserve — état au 2026-12-25
+
+## Zone DNS en données : `dns-preview`, `dns-push` — 2026-12-25 (ADR-187, remplace ADR-185)
+
+- `actserve dns-preview FILE` : écart entre un fichier de zone TOML et la zone servie, rien ne change ; sort 0 si identique, 3 s'il y a un écart.
+- `actserve dns-push FILE [--allow-delete]` : montre l'écart, refuse (4) une suppression sans `--allow-delete`, puis applique (suppressions, mises à jour, créations). Sans écart, n'écrit rien. 2 : usage ou fichier invalide ; 1 : fournisseur ou secret en échec.
+- Générique : le fichier donne la zone, le fournisseur (`cloudflare` seul) et le nom du secret actesskey du jeton (`token_secret`). actserve ne connaît aucune zone. Pour Acteble : `acteble_edge/dns/acteble.com.toml`.
+- Domaine pur `domain/dns_zone.rs` (`plan`, normalisation : point final, casse, guillemets TXT, TTL auto si proxy) ; port `DnsZoneRecordsPort` ; adaptateur `CloudflareZone` (API v4, `reqwest` rustls, pages de 100, `$ACTSERVE_CLOUDFLARE_API`). Le jeton ne passe que dans l'en-tête `Authorization`. `DnsProviderPort` (mock) inchangé.
+- Tests : 10 unitaires (`dns_zone`), 13 sur le binaire contre un faux Cloudflare (axum) dans `tests/cli_dns_tests.rs`. Rouge vu (23/23) avant le code.
+- Dette notée : `edge_cli.rs` garde un chemin par défaut vers `acteble_edge` (propre à Acteble).
 
 ## Mergé le 2026-11-30
 

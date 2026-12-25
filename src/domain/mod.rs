@@ -7,6 +7,7 @@ pub mod cdn;
 pub mod deploy;
 pub mod dirs_file;
 pub mod dns;
+pub mod dns_zone;
 pub mod edge_deploy;
 pub mod encoding;
 pub mod engines;

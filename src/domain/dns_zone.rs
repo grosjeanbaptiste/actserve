@@ -1,0 +1,342 @@
+//! A DNS zone declared as data (ADR-187): the records wanted, the records
+//! served, and the changes that turn one into the other.
+
+/// One record, normalised so that a declared record and the same record read
+/// back from a provider compare equal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneRecord {
+    pub kind: String,
+    /// Fully qualified, lowercase, no trailing dot.
+    pub name: String,
+    pub content: String,
+    /// Seconds; 1 is the provider's "automatic".
+    pub ttl: u32,
+    pub priority: Option<u16>,
+    pub proxied: bool,
+}
+
+/// A record as the provider serves it, with the provider's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRecord {
+    pub id: String,
+    pub record: ZoneRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Delete {
+        id: String,
+        record: ZoneRecord,
+    },
+    Update {
+        id: String,
+        from: ZoneRecord,
+        to: ZoneRecord,
+    },
+    Create(ZoneRecord),
+}
+
+impl ZoneRecord {
+    /// `name` is `@` for the apex, a label relative to `zone`, or a full name.
+    pub fn new(
+        zone: &str,
+        name: &str,
+        kind: &str,
+        content: &str,
+        ttl: u32,
+        priority: Option<u16>,
+        proxied: bool,
+    ) -> Self {
+        let kind = kind.trim().to_ascii_uppercase();
+        Self {
+            name: qualify(zone, name),
+            content: normalise_content(&kind, content),
+            kind,
+            ttl: if proxied { 1 } else { ttl },
+            priority,
+            proxied,
+        }
+    }
+
+    fn describe(&self) -> String {
+        let priority = self.priority.map(|p| format!("{p} ")).unwrap_or_default();
+        let proxied = if self.proxied { " proxied" } else { "" };
+        format!(
+            "{} {} {priority}{} ttl={}{proxied}",
+            self.kind, self.name, self.content, self.ttl
+        )
+    }
+
+    fn same_value(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name && self.content == other.content
+    }
+
+    fn same_slot(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
+}
+
+fn qualify(zone: &str, name: &str) -> String {
+    let zone = zone.trim().trim_end_matches('.').to_ascii_lowercase();
+    let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name == "@" || name.is_empty() || name == zone {
+        zone
+    } else if name.ends_with(&format!(".{zone}")) {
+        name
+    } else {
+        format!("{name}.{zone}")
+    }
+}
+
+fn normalise_content(kind: &str, content: &str) -> String {
+    let content = content.trim();
+    match kind {
+        "TXT" => content
+            .strip_prefix('"')
+            .and_then(|c| c.strip_suffix('"'))
+            .unwrap_or(content)
+            .to_string(),
+        "CNAME" | "MX" | "NS" | "PTR" => content.trim_end_matches('.').to_ascii_lowercase(),
+        _ => content.to_string(),
+    }
+}
+
+impl Change {
+    pub fn is_delete(&self) -> bool {
+        matches!(self, Self::Delete { .. })
+    }
+
+    /// One line for a report: `+ CREATE …`, `~ UPDATE … -> …`, `- DELETE …`.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Create(r) => format!("+ CREATE {}", r.describe()),
+            Self::Update { from, to, .. } => {
+                format!("~ UPDATE {} -> {}", from.describe(), to.describe())
+            }
+            Self::Delete { record, .. } => format!("- DELETE {}", record.describe()),
+        }
+    }
+}
+
+/// The changes that make `live` equal to `desired`: deletions first, then
+/// updates, then creations, each in file or provider order.
+pub fn plan(desired: &[ZoneRecord], live: &[LiveRecord]) -> Vec<Change> {
+    let mut used = vec![false; live.len()];
+    let mut updates = Vec::new();
+    let mut unmatched = Vec::new();
+    for want in desired {
+        let found = live
+            .iter()
+            .enumerate()
+            .position(|(i, l)| !used[i] && l.record.same_value(want));
+        match found {
+            Some(i) => {
+                used[i] = true;
+                if live[i].record != *want {
+                    updates.push(update(&live[i], want));
+                }
+            }
+            None => unmatched.push(want),
+        }
+    }
+    // One wanted and one served record left under the same name and type: the
+    // content changed, so update it rather than delete and create.
+    let mut creates = Vec::new();
+    for want in &unmatched {
+        let wanted_here = unmatched.iter().filter(|w| w.same_slot(want)).count();
+        let served_here: Vec<usize> = (0..live.len())
+            .filter(|&i| !used[i] && live[i].record.same_slot(want))
+            .collect();
+        match served_here.as_slice() {
+            [i] if wanted_here == 1 => {
+                used[*i] = true;
+                updates.push(update(&live[*i], want));
+            }
+            _ => creates.push(Change::Create((*want).clone())),
+        }
+    }
+    let deletes = live
+        .iter()
+        .zip(&used)
+        .filter(|(_, used)| !**used)
+        .map(|(l, _)| Change::Delete {
+            id: l.id.clone(),
+            record: l.record.clone(),
+        });
+    deletes.chain(updates).chain(creates).collect()
+}
+
+fn update(live: &LiveRecord, want: &ZoneRecord) -> Change {
+    Change::Update {
+        id: live.id.clone(),
+        from: live.record.clone(),
+        to: want.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Z: &str = "example.org";
+
+    fn rec(name: &str, kind: &str, content: &str) -> ZoneRecord {
+        ZoneRecord::new(Z, name, kind, content, 1, None, false)
+    }
+    fn live(id: &str, r: ZoneRecord) -> LiveRecord {
+        LiveRecord {
+            id: id.into(),
+            record: r,
+        }
+    }
+
+    #[test]
+    fn names_are_qualified_lowercased_and_lose_their_trailing_dot() {
+        assert_eq!(rec("@", "A", "192.0.2.1").name, "example.org");
+        assert_eq!(rec("Api", "A", "192.0.2.1").name, "api.example.org");
+        assert_eq!(
+            rec("api.example.org.", "A", "192.0.2.1").name,
+            "api.example.org"
+        );
+        assert_eq!(
+            rec("grpc.api", "A", "192.0.2.1").name,
+            "grpc.api.example.org"
+        );
+    }
+
+    #[test]
+    fn host_contents_lose_their_trailing_dot_and_case() {
+        assert_eq!(
+            rec("www", "CNAME", "Host.Vercel.COM.").content,
+            "host.vercel.com"
+        );
+        let mx = ZoneRecord::new(Z, "@", "MX", "mx1.one.com.", 3600, Some(10), false);
+        assert_eq!(mx.content, "mx1.one.com");
+        assert_eq!(rec("@", "A", "192.0.2.1").content, "192.0.2.1");
+    }
+
+    #[test]
+    fn a_txt_content_compares_equal_with_or_without_its_quotes_and_keeps_its_case() {
+        let plain = rec("@", "TXT", "v=spf1 Include:x ~all");
+        let quoted = rec("@", "TXT", "\"v=spf1 Include:x ~all\"");
+        assert_eq!(plain, quoted);
+        assert_eq!(plain.content, "v=spf1 Include:x ~all");
+    }
+
+    #[test]
+    fn a_proxied_record_always_has_the_automatic_ttl() {
+        let r = ZoneRecord::new(Z, "api", "A", "192.0.2.1", 300, None, true);
+        assert_eq!(r.ttl, 1);
+    }
+
+    #[test]
+    fn a_zone_in_step_needs_no_change() {
+        let want = vec![rec("api", "A", "192.0.2.1"), rec("@", "TXT", "v=spf1 ~all")];
+        let have = vec![
+            live("2", rec("@", "TXT", "\"v=spf1 ~all\"")),
+            live("1", rec("api", "A", "192.0.2.1")),
+        ];
+        assert_eq!(plan(&want, &have), vec![]);
+    }
+
+    #[test]
+    fn several_values_under_one_name_are_matched_by_content() {
+        let mx = |c: &str| ZoneRecord::new(Z, "@", "MX", c, 3600, Some(10), false);
+        let want = vec![mx("mx1.one.com"), mx("mx2.one.com"), mx("mx3.one.com")];
+        let have = vec![live("b", mx("mx2.one.com")), live("a", mx("mx1.one.com"))];
+        assert_eq!(plan(&want, &have), vec![Change::Create(mx("mx3.one.com"))]);
+    }
+
+    #[test]
+    fn a_changed_ttl_priority_or_proxy_is_an_update() {
+        let old = rec("api", "A", "192.0.2.1");
+        let new = ZoneRecord::new(Z, "api", "A", "192.0.2.1", 300, None, false);
+        let changes = plan(&[new.clone()], &[live("1", old.clone())]);
+        assert_eq!(
+            changes,
+            vec![Change::Update {
+                id: "1".into(),
+                from: old.clone(),
+                to: new
+            }]
+        );
+        let proxied = ZoneRecord::new(Z, "api", "A", "192.0.2.1", 1, None, true);
+        assert!(matches!(
+            &plan(&[proxied], &[live("1", old)])[..],
+            [Change::Update { .. }]
+        ));
+    }
+
+    #[test]
+    fn one_record_whose_content_changed_is_an_update_not_a_deletion() {
+        let old = rec("api", "A", "192.0.2.1");
+        let new = rec("api", "A", "192.0.2.2");
+        assert_eq!(
+            plan(&[new.clone()], &[live("1", old.clone())]),
+            vec![Change::Update {
+                id: "1".into(),
+                from: old,
+                to: new
+            }]
+        );
+    }
+
+    #[test]
+    fn records_left_over_on_either_side_are_deleted_first_then_created() {
+        let want = vec![rec("api", "A", "192.0.2.2"), rec("api", "A", "192.0.2.3")];
+        let gone = rec("api", "A", "192.0.2.1");
+        let extra = rec("old", "CNAME", "x.example.net");
+        let have = vec![live("1", gone.clone()), live("9", extra.clone())];
+        assert_eq!(
+            plan(&want, &have),
+            vec![
+                Change::Delete {
+                    id: "1".into(),
+                    record: gone
+                },
+                Change::Delete {
+                    id: "9".into(),
+                    record: extra
+                },
+                Change::Create(want[0].clone()),
+                Change::Create(want[1].clone()),
+            ]
+        );
+    }
+
+    #[test]
+    fn report_lines_name_the_action_and_the_record() {
+        let a = rec("api", "A", "192.0.2.1");
+        let mx = ZoneRecord::new(Z, "@", "MX", "mx1.one.com", 3600, Some(10), false);
+        assert_eq!(
+            Change::Create(a.clone()).line(),
+            "+ CREATE A api.example.org 192.0.2.1 ttl=1"
+        );
+        assert_eq!(
+            Change::Delete {
+                id: "1".into(),
+                record: mx
+            }
+            .line(),
+            "- DELETE MX example.org 10 mx1.one.com ttl=3600"
+        );
+        let p = ZoneRecord::new(Z, "api", "A", "192.0.2.1", 1, None, true);
+        assert_eq!(
+            Change::Update {
+                id: "1".into(),
+                from: a,
+                to: p
+            }
+            .line(),
+            "~ UPDATE A api.example.org 192.0.2.1 ttl=1 -> A api.example.org 192.0.2.1 ttl=1 proxied"
+        );
+        assert!(
+            Change::Delete {
+                id: "1".into(),
+                record: rec("a", "A", "192.0.2.1")
+            }
+            .is_delete()
+        );
+        assert!(!Change::Create(rec("a", "A", "192.0.2.1")).is_delete());
+    }
+}

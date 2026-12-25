@@ -1,0 +1,154 @@
+//! `actserve dns-preview FILE` and `actserve dns-push FILE [--allow-delete]`
+//! (ADR-187). FILE declares the zone, its provider and the name of the secret
+//! holding the token; actserve itself knows no zone. The API is
+//! `$ACTSERVE_CLOUDFLARE_API`, secrets come from `$ACTSERVE_ACTESSKEY`.
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use crate::adapters::outbound::dns::cloudflare_zone::{CloudflareZone, DEFAULT_API};
+use crate::adapters::outbound::system::actesskey_secret_store::ActesskeySecretStore;
+use crate::application::dns_zone_service::{DnsRun, DnsZoneService};
+use crate::deploy_cli::CliResult;
+use crate::domain::{dns_zone::ZoneRecord, errors::DomainError};
+use crate::fleet_cli::program;
+use crate::ports::outbound::secret_store::SecretStorePort;
+
+const PREVIEW_USAGE: &str = "usage: actserve dns-preview FILE";
+const PUSH_USAGE: &str = "usage: actserve dns-push FILE [--allow-delete]";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneFile {
+    zone: String,
+    provider: String,
+    token_secret: String,
+    #[serde(default = "auto_ttl")]
+    default_ttl: u32,
+    records: Vec<RecordLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordLine {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    content: String,
+    ttl: Option<u32>,
+    priority: Option<u16>,
+    #[serde(default)]
+    proxied: bool,
+}
+
+const fn auto_ttl() -> u32 {
+    1
+}
+
+/// The file, checked; `Err` is the message for an exit 2.
+fn read_zone(path: &str) -> Result<(ZoneFile, Vec<ZoneRecord>), String> {
+    let text =
+        std::fs::read_to_string(Path::new(path)).map_err(|e| format!("actserve: {path}: {e}"))?;
+    let file: ZoneFile = toml::from_str(&text).map_err(|e| format!("actserve: {path}: {e}"))?;
+    if file.provider != "cloudflare" {
+        return Err(format!(
+            "actserve: {path}: unsupported provider {:?} (only \"cloudflare\")",
+            file.provider
+        ));
+    }
+    let records = file
+        .records
+        .iter()
+        .map(|r| {
+            ZoneRecord::new(
+                &file.zone,
+                &r.name,
+                &r.kind,
+                &r.content,
+                r.ttl.unwrap_or(file.default_ttl),
+                r.priority,
+                r.proxied,
+            )
+        })
+        .collect();
+    Ok((file, records))
+}
+
+/// `FILE` and whether `--allow-delete` was given (only when the verb takes it).
+fn parse(args: &[String], takes_allow: bool) -> Option<(&str, bool)> {
+    let flag = |a: &str| takes_allow && a == "--allow-delete";
+    let allow = args.iter().any(|a| flag(a));
+    let rest: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !flag(a))
+        .collect();
+    match rest.as_slice() {
+        [file] if !file.starts_with('-') => Some((*file, allow)),
+        _ => None,
+    }
+}
+
+fn fail(e: &DomainError) -> ExitCode {
+    match e {
+        DomainError::ExecutionFailed {
+            details: Some(d), ..
+        } => eprintln!("actserve: {e}: {d}"),
+        _ => eprintln!("actserve: {e}"),
+    }
+    ExitCode::from(1)
+}
+
+async fn run(args: &[String], push: bool) -> CliResult {
+    let Some((path, allow_delete)) = parse(args, push) else {
+        eprintln!("{}", if push { PUSH_USAGE } else { PREVIEW_USAGE });
+        return Ok(ExitCode::from(2));
+    };
+    let (file, desired) = match read_zone(path) {
+        Ok(z) => z,
+        Err(message) => {
+            eprintln!("{message}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let secrets = ActesskeySecretStore::new(program("ACTSERVE_ACTESSKEY", "actesskey"));
+    let token = match secrets.get(&file.token_secret).await {
+        Ok(t) => t,
+        Err(e) => return Ok(fail(&e)),
+    };
+    let zone = CloudflareZone::new(
+        program("ACTSERVE_CLOUDFLARE_API", DEFAULT_API),
+        token,
+        file.zone,
+    );
+    let service = DnsZoneService::new(Arc::new(zone));
+    let run = if push {
+        service.push(&desired, allow_delete).await
+    } else {
+        service.preview(&desired).await
+    };
+    Ok(finish(run))
+}
+
+fn finish(run: Result<DnsRun, DomainError>) -> ExitCode {
+    match run {
+        Ok(run) => {
+            print!("{}", run.report);
+            if let Some(why) = run.refusal {
+                eprintln!("{why}");
+            }
+            ExitCode::from(run.code)
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+pub async fn run_dns_preview(args: &[String]) -> CliResult {
+    run(args, false).await
+}
+
+pub async fn run_dns_push(args: &[String]) -> CliResult {
+    run(args, true).await
+}
