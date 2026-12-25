@@ -1,11 +1,13 @@
 //! `DnsZoneRecordsPort` over the Cloudflare API v4 (ADR-187). The token only
 //! travels in the `Authorization` header; error messages never carry it.
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
 use crate::domain::{
-    dns_zone::{Change, LiveRecord, ZoneRecord},
+    dns_zone::{Change, DnssecState, LiveRecord, ZoneRecord},
     errors::DomainError,
     secret::SecretValue,
 };
@@ -19,7 +21,8 @@ pub struct CloudflareZone {
     api: String,
     token: SecretValue,
     zone: String,
-    zone_id: OnceCell<String>,
+    /// The zone's id and status, read once.
+    found: OnceCell<(String, String)>,
 }
 
 fn failed(reason: impl Into<String>, details: Option<String>) -> DomainError {
@@ -57,7 +60,7 @@ impl CloudflareZone {
             api: api.into().trim_end_matches('/').to_string(),
             token,
             zone: zone.into(),
-            zone_id: OnceCell::new(),
+            found: OnceCell::new(),
         }
     }
 
@@ -105,7 +108,11 @@ impl CloudflareZone {
     }
 
     async fn zone_id(&self) -> Result<&String, DomainError> {
-        self.zone_id
+        Ok(&self.found().await?.0)
+    }
+
+    async fn found(&self) -> Result<&(String, String), DomainError> {
+        self.found
             .get_or_try_init(|| async {
                 let answer = self
                     .call(
@@ -114,9 +121,15 @@ impl CloudflareZone {
                         None,
                     )
                     .await?;
-                answer["result"][0]["id"]
+                let zone = &answer["result"][0];
+                zone["id"]
                     .as_str()
-                    .map(str::to_string)
+                    .map(|id| {
+                        (
+                            id.to_string(),
+                            zone["status"].as_str().unwrap_or("").to_string(),
+                        )
+                    })
                     .ok_or_else(|| DomainError::NotFound {
                         entity: "Cloudflare zone",
                         id: self.zone.clone(),
@@ -175,8 +188,54 @@ impl DnsZoneRecordsPort for CloudflareZone {
         }
     }
 
-    async fn apply(&self, change: &Change) -> Result<(), DomainError> {
+    async fn settings(&self, keys: &[String]) -> Result<BTreeMap<String, String>, DomainError> {
         let zone = self.zone_id().await?;
+        let mut out = BTreeMap::new();
+        for key in keys {
+            let answer = self
+                .call(
+                    reqwest::Method::GET,
+                    &format!("/zones/{zone}/settings/{key}"),
+                    None,
+                )
+                .await?;
+            out.insert(key.clone(), answer["result"]["value"].to_string());
+        }
+        Ok(out)
+    }
+
+    async fn dnssec(&self) -> Result<DnssecState, DomainError> {
+        let (zone, zone_status) = self.found().await?;
+        let answer = self
+            .call(reqwest::Method::GET, &format!("/zones/{zone}/dnssec"), None)
+            .await?;
+        Ok(DnssecState {
+            zone_status: zone_status.clone(),
+            dnssec: answer["result"]["status"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        })
+    }
+
+    async fn apply(&self, change: &Change) -> Result<Option<String>, DomainError> {
+        let zone = self.zone_id().await?;
+        if let Change::EnableDnssec { .. } = change {
+            let answer = self
+                .call(
+                    reqwest::Method::PATCH,
+                    &format!("/zones/{zone}/dnssec"),
+                    Some(json!({"status": "active"})),
+                )
+                .await?;
+            return Ok(Some(match answer["result"]["ds"].as_str() {
+                Some(ds) => format!("DNSSEC on: publish this DS at the registrar: {ds}"),
+                None => {
+                    "DNSSEC on: read the DS to publish at the registrar in the Cloudflare dashboard"
+                        .into()
+                }
+            }));
+        }
         let records = format!("/zones/{zone}/dns_records");
         match change {
             Change::Create(r) => {
@@ -191,11 +250,21 @@ impl DnsZoneRecordsPort for CloudflareZone {
                 )
                 .await
             }
+            Change::Setting { key, to, .. } => {
+                let value: Value = serde_json::from_str(to).unwrap_or(Value::Null);
+                self.call(
+                    reqwest::Method::PATCH,
+                    &format!("/zones/{zone}/settings/{key}"),
+                    Some(json!({ "value": value })),
+                )
+                .await
+            }
+            Change::EnableDnssec { .. } => return Ok(None),
             Change::Delete { id, .. } => {
                 self.call(reqwest::Method::DELETE, &format!("{records}/{id}"), None)
                     .await
             }
         }
-        .map(drop)
+        .map(|_| None)
     }
 }

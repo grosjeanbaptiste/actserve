@@ -12,7 +12,10 @@ use crate::adapters::outbound::dns::cloudflare_zone::{CloudflareZone, DEFAULT_AP
 use crate::adapters::outbound::system::actesskey_secret_store::ActesskeySecretStore;
 use crate::application::dns_zone_service::{DnsRun, DnsZoneService};
 use crate::deploy_cli::CliResult;
-use crate::domain::{dns_zone::ZoneRecord, errors::DomainError};
+use crate::domain::{
+    dns_zone::{DesiredZone, ZoneRecord},
+    errors::DomainError,
+};
 use crate::fleet_cli::program;
 use crate::ports::outbound::secret_store::SecretStorePort;
 
@@ -28,6 +31,11 @@ struct ZoneFile {
     #[serde(default = "auto_ttl")]
     default_ttl: u32,
     records: Vec<RecordLine>,
+    /// Only `true` is accepted: turning DNSSEC off starts at the registrar.
+    dnssec: Option<bool>,
+    /// Provider setting id to value.
+    #[serde(default)]
+    settings: std::collections::BTreeMap<String, toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -48,7 +56,7 @@ const fn auto_ttl() -> u32 {
 }
 
 /// The file, checked; `Err` is the message for an exit 2.
-fn read_zone(path: &str) -> Result<(ZoneFile, Vec<ZoneRecord>), String> {
+fn read_zone(path: &str) -> Result<(ZoneFile, DesiredZone), String> {
     let text =
         std::fs::read_to_string(Path::new(path)).map_err(|e| format!("actserve: {path}: {e}"))?;
     let file: ZoneFile = toml::from_str(&text).map_err(|e| format!("actserve: {path}: {e}"))?;
@@ -58,6 +66,17 @@ fn read_zone(path: &str) -> Result<(ZoneFile, Vec<ZoneRecord>), String> {
             file.provider
         ));
     }
+    if file.dnssec == Some(false) {
+        return Err(format!(
+            "actserve: {path}: dnssec = false is not supported: remove the DS at the registrar, then turn DNSSEC off at the provider"
+        ));
+    }
+    let settings = file
+        .settings
+        .iter()
+        .map(|(k, v)| serde_json::to_string(v).map(|json| (k.clone(), json)))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("actserve: {path}: settings: {e}"))?;
     let records = file
         .records
         .iter()
@@ -73,7 +92,12 @@ fn read_zone(path: &str) -> Result<(ZoneFile, Vec<ZoneRecord>), String> {
             )
         })
         .collect();
-    Ok((file, records))
+    let desired = DesiredZone {
+        records,
+        settings,
+        dnssec: file.dnssec == Some(true),
+    };
+    Ok((file, desired))
 }
 
 /// `FILE` and whether `--allow-delete` was given (only when the verb takes it).

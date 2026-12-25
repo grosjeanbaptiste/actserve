@@ -22,6 +22,12 @@ struct Cf {
     seen: Vec<String>,
     auth: Vec<String>,
     fail_writes: bool,
+    /// `active` or `pending`.
+    zone_status: String,
+    dnssec: String,
+    settings: BTreeMap<String, Value>,
+    /// Bodies of the PATCH requests, by path.
+    patches: Vec<(String, Value)>,
 }
 type Shared = Arc<Mutex<Cf>>;
 
@@ -78,9 +84,78 @@ async fn zones(
         return e;
     }
     match q.get("name").map(String::as_str) {
-        Some("example.org") => ok(json!([{"id": ZONE_ID, "name": "example.org"}])),
+        Some("example.org") => {
+            let status = cf.lock().unwrap().zone_status.clone();
+            ok(json!([{"id": ZONE_ID, "name": "example.org", "status": status}]))
+        }
         _ => ok(json!([])),
     }
+}
+
+async fn dnssec_get(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    let status = cf.lock().unwrap().dnssec.clone();
+    ok(json!({"status": status}))
+}
+
+async fn dnssec_patch(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    let mut cf = cf.lock().unwrap();
+    cf.patches.push((u.path().to_string(), body));
+    cf.dnssec = "pending".into();
+    ok(json!({"status": "pending", "ds": "example.org. 3600 IN DS 2371 13 2 ABCDEF"}))
+}
+
+async fn setting_get(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+    Path((_, key)): Path<(String, String)>,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    let value = cf
+        .lock()
+        .unwrap()
+        .settings
+        .get(&key)
+        .cloned()
+        .unwrap_or(json!("off"));
+    ok(json!({"id": key, "value": value}))
+}
+
+async fn setting_patch(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+    Path((_, key)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    let mut cf = cf.lock().unwrap();
+    cf.patches.push((u.path().to_string(), body.clone()));
+    cf.settings.insert(key.clone(), body["value"].clone());
+    ok(json!({"id": key, "value": body["value"]}))
 }
 
 /// Lists two records a page, so that a zone of more than two needs paging.
@@ -174,6 +249,11 @@ fn serve(cf: Shared) -> String {
         rt.block_on(async move {
             let app = Router::new()
                 .route("/zones", get(zones))
+                .route("/zones/{zone}/dnssec", get(dnssec_get).patch(dnssec_patch))
+                .route(
+                    "/zones/{zone}/settings/{key}",
+                    get(setting_get).patch(setting_patch),
+                )
                 .route("/zones/{zone}/dns_records", get(list).post(create))
                 .route(
                     "/zones/{zone}/dns_records/{id}",
@@ -237,7 +317,11 @@ impl Env {
         )
         .unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut cf = Cf::default();
+        let mut cf = Cf {
+            zone_status: "active".into(),
+            dnssec: "disabled".into(),
+            ..Cf::default()
+        };
         for (i, r) in served.into_iter().enumerate() {
             let id = format!("r{i}");
             cf.records.insert(id.clone(), stored(&id, &r));
@@ -492,5 +576,152 @@ fn unknown_flags_or_extra_arguments_print_the_usage_and_exit_2() {
             "{args:?}"
         );
     }
+    assert_eq!(env.requests(), 0);
+}
+
+const SETTINGS: &str = "dnssec = true\n\n[settings]\nssl = \"strict\"\nmin_tls_version = \"1.2\"\n";
+
+/// `ZONE_FILE` plus `SETTINGS`, the table after the records.
+fn with_settings() -> String {
+    ZONE_FILE.replacen(
+        "default_ttl = 1\n",
+        &format!("default_ttl = 1\n{}", &SETTINGS[..15]),
+        1,
+    ) + &SETTINGS[15..]
+}
+
+fn patches(env: &Env) -> Vec<(String, Value)> {
+    env.cf.lock().unwrap().patches.clone()
+}
+
+#[test]
+fn a_file_without_settings_or_dnssec_never_reads_them() {
+    let env = Env::new("nosettings", in_step());
+    env.preview();
+    let seen = env.cf.lock().unwrap().seen.clone();
+    assert!(
+        seen.iter()
+            .all(|s| !s.contains("/settings/") && !s.contains("/dnssec")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn settings_and_dnssec_in_step_need_no_change() {
+    let env = Env::new("settings-ok", in_step());
+    {
+        let mut cf = env.cf.lock().unwrap();
+        cf.dnssec = "active".into();
+        cf.settings.insert("ssl".into(), json!("strict"));
+        cf.settings.insert("min_tls_version".into(), json!("1.2"));
+    }
+    env.write_file(&with_settings());
+    let out = env.preview();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(env.push(&[]).status.success());
+    assert!(env.writes().is_empty(), "{:?}", env.writes());
+}
+
+#[test]
+fn a_different_setting_is_shown_then_patched_alone() {
+    let env = Env::new("settings-gap", in_step());
+    {
+        let mut cf = env.cf.lock().unwrap();
+        cf.dnssec = "active".into();
+        cf.settings.insert("ssl".into(), json!("full"));
+        cf.settings.insert("min_tls_version".into(), json!("1.2"));
+    }
+    env.write_file(&with_settings());
+    let out = env.preview();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        text(&out.stdout).contains("~ SETTING ssl full -> strict"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(patches(&env).is_empty());
+    assert!(env.push(&[]).status.success());
+    assert_eq!(
+        patches(&env),
+        vec![(
+            "/zones/z1/settings/ssl".to_string(),
+            json!({"value": "strict"})
+        )]
+    );
+}
+
+#[test]
+fn dnssec_on_an_active_zone_is_enabled_and_the_ds_to_publish_is_printed() {
+    let env = Env::new("dnssec", in_step());
+    {
+        let mut cf = env.cf.lock().unwrap();
+        cf.settings.insert("ssl".into(), json!("strict"));
+        cf.settings.insert("min_tls_version".into(), json!("1.2"));
+    }
+    env.write_file(&with_settings());
+    let preview = env.preview();
+    assert_eq!(preview.status.code(), Some(3));
+    assert!(
+        text(&preview.stdout).contains("+ DNSSEC enable (now disabled)"),
+        "{}",
+        text(&preview.stdout)
+    );
+    let out = env.push(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        patches(&env),
+        vec![("/zones/z1/dnssec".to_string(), json!({"status": "active"}))]
+    );
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("example.org. 3600 IN DS 2371 13 2 ABCDEF"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("registrar"), "{stdout}");
+    assert_eq!(
+        env.preview().status.code(),
+        Some(0),
+        "pending DNSSEC is not a gap"
+    );
+}
+
+#[test]
+fn dnssec_waits_while_the_zone_is_pending() {
+    let env = Env::new("dnssec-wait", in_step());
+    {
+        let mut cf = env.cf.lock().unwrap();
+        cf.zone_status = "pending".into();
+        cf.settings.insert("ssl".into(), json!("strict"));
+        cf.settings.insert("min_tls_version".into(), json!("1.2"));
+    }
+    env.write_file(&with_settings());
+    let out = env.preview();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("DNSSEC waits until the zone is active (now pending)"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(env.push(&[]).status.success());
+    assert!(patches(&env).is_empty(), "{:?}", patches(&env));
+}
+
+#[test]
+fn dnssec_false_is_refused_as_invalid() {
+    let env = Env::new("dnssec-false", in_step());
+    env.write_file(&with_settings().replace("dnssec = true", "dnssec = false"));
+    let out = env.preview();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stderr).contains("dnssec = false"),
+        "{}",
+        text(&out.stderr)
+    );
     assert_eq!(env.requests(), 0);
 }
