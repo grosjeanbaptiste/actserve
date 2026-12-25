@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    dns_zone::{Change, ZoneRecord, plan},
+    dns_zone::{Change, DesiredZone, plan, plan_dnssec, plan_settings},
     errors::DomainError,
 };
 use crate::ports::outbound::dns_zone_records::DnsZoneRecordsPort;
@@ -21,8 +21,9 @@ pub struct DnsRun {
     pub refusal: Option<String>,
 }
 
-fn report(changes: &[Change]) -> String {
+fn report(changes: &[Change], notes: &[String]) -> String {
     let mut out: String = changes.iter().map(|c| c.line() + "\n").collect();
+    out.extend(notes.iter().map(|n| format!("{n}\n")));
     out.push_str(&format!("{} corrections\n", changes.len()));
     out
 }
@@ -36,11 +37,30 @@ impl DnsZoneService {
         Self { records }
     }
 
-    pub async fn preview(&self, desired: &[ZoneRecord]) -> Result<DnsRun, DomainError> {
-        let changes = plan(desired, &self.records.list().await?);
+    /// Every change the file asks for, and why some wait.
+    async fn changes(&self, want: &DesiredZone) -> Result<(Vec<Change>, Vec<String>), DomainError> {
+        let mut changes = plan(&want.records, &self.records.list().await?);
+        let mut notes = Vec::new();
+        if !want.settings.is_empty() {
+            let keys: Vec<String> = want.settings.keys().cloned().collect();
+            changes.extend(plan_settings(
+                &want.settings,
+                &self.records.settings(&keys).await?,
+            ));
+        }
+        if want.dnssec {
+            let (change, note) = plan_dnssec(&self.records.dnssec().await?);
+            changes.extend(change);
+            notes.extend(note);
+        }
+        Ok((changes, notes))
+    }
+
+    pub async fn preview(&self, desired: &DesiredZone) -> Result<DnsRun, DomainError> {
+        let (changes, notes) = self.changes(desired).await?;
         let code = if changes.is_empty() { 0 } else { GAP };
         Ok(DnsRun {
-            report: report(&changes),
+            report: report(&changes, &notes),
             code,
             refusal: None,
         })
@@ -48,13 +68,13 @@ impl DnsZoneService {
 
     pub async fn push(
         &self,
-        desired: &[ZoneRecord],
+        desired: &DesiredZone,
         allow_delete: bool,
     ) -> Result<DnsRun, DomainError> {
-        let changes = plan(desired, &self.records.list().await?);
+        let (changes, mut notes) = self.changes(desired).await?;
         if !allow_delete && changes.iter().any(Change::is_delete) {
             return Ok(DnsRun {
-                report: report(&changes),
+                report: report(&changes, &notes),
                 code: DELETE_REFUSED,
                 refusal: Some(
                     "actserve: the push would delete records; rerun with --allow-delete".into(),
@@ -62,7 +82,7 @@ impl DnsZoneService {
             });
         }
         for (done, change) in changes.iter().enumerate() {
-            self.records.apply(change).await.map_err(|e| match e {
+            let note = self.records.apply(change).await.map_err(|e| match e {
                 DomainError::ExecutionFailed { reason, details } => DomainError::ExecutionFailed {
                     reason: format!(
                         "change {} of {} ({}), {done} applied before it: {reason}",
@@ -74,9 +94,10 @@ impl DnsZoneService {
                 },
                 other => other,
             })?;
+            notes.extend(note);
         }
         Ok(DnsRun {
-            report: report(&changes),
+            report: report(&changes, &notes),
             code: 0,
             refusal: None,
         })

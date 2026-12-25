@@ -1,5 +1,6 @@
 //! A DNS zone declared as data (ADR-187): the records wanted, the records
 //! served, and the changes that turn one into the other.
+use std::collections::BTreeMap;
 
 /// One record, normalised so that a declared record and the same record read
 /// back from a provider compare equal.
@@ -34,6 +35,84 @@ pub enum Change {
         to: ZoneRecord,
     },
     Create(ZoneRecord),
+    /// A provider setting; values are JSON text.
+    Setting {
+        key: String,
+        from: String,
+        to: String,
+    },
+    /// Turn DNSSEC on; `from` is the provider's status now.
+    EnableDnssec {
+        from: String,
+    },
+}
+
+/// What the provider says of the zone and of its DNSSEC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnssecState {
+    /// `active` once the registrar points at the provider.
+    pub zone_status: String,
+    /// `active`, `pending` (on, DS not seen yet), `disabled`, `pending-disabled`.
+    pub dnssec: String,
+}
+
+/// The settings to change: those of `want` whose value differs in `have`
+/// (JSON text on both sides), in key order.
+pub fn plan_settings(
+    want: &BTreeMap<String, String>,
+    have: &BTreeMap<String, String>,
+) -> Vec<Change> {
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).ok();
+    want.iter()
+        .filter_map(|(key, to)| {
+            let from = have.get(key).cloned().unwrap_or_else(|| "null".into());
+            (json(&from) != json(to)).then(|| Change::Setting {
+                key: key.clone(),
+                from,
+                to: to.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The zone as the file wants it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesiredZone {
+    pub records: Vec<ZoneRecord>,
+    /// Provider setting id to JSON text.
+    pub settings: BTreeMap<String, String>,
+    /// DNSSEC wanted on; off is never asked of the provider.
+    pub dnssec: bool,
+}
+
+/// A JSON string shows bare, any other value as JSON.
+fn show(json_text: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(json_text) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => json_text.to_string(),
+    }
+}
+
+/// DNSSEC wanted on: the change to make, or why it waits.
+pub fn plan_dnssec(state: &DnssecState) -> (Option<Change>, Option<String>) {
+    if matches!(state.dnssec.as_str(), "active" | "pending") {
+        (None, None)
+    } else if state.zone_status != "active" {
+        (
+            None,
+            Some(format!(
+                "DNSSEC waits until the zone is active (now {})",
+                state.zone_status
+            )),
+        )
+    } else {
+        (
+            Some(Change::EnableDnssec {
+                from: state.dnssec.clone(),
+            }),
+            None,
+        )
+    }
 }
 
 impl ZoneRecord {
@@ -114,6 +193,10 @@ impl Change {
                 format!("~ UPDATE {} -> {}", from.describe(), to.describe())
             }
             Self::Delete { record, .. } => format!("- DELETE {}", record.describe()),
+            Self::Setting { key, from, to } => {
+                format!("~ SETTING {key} {} -> {}", show(from), show(to))
+            }
+            Self::EnableDnssec { from } => format!("+ DNSSEC enable (now {from})"),
         }
     }
 }
@@ -301,6 +384,97 @@ mod tests {
                 Change::Create(want[0].clone()),
                 Change::Create(want[1].clone()),
             ]
+        );
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn only_settings_that_differ_or_are_unknown_are_changed() {
+        let want = map(&[
+            ("ssl", "\"strict\""),
+            ("min_tls_version", "\"1.2\""),
+            ("ipv6", "\"on\""),
+        ]);
+        let have = map(&[("ssl", "\"full\""), ("min_tls_version", "\"1.2\"")]);
+        assert_eq!(
+            plan_settings(&want, &have),
+            vec![
+                Change::Setting {
+                    key: "ipv6".into(),
+                    from: "null".into(),
+                    to: "\"on\"".into()
+                },
+                Change::Setting {
+                    key: "ssl".into(),
+                    from: "\"full\"".into(),
+                    to: "\"strict\"".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn setting_lines_show_plain_strings_bare_and_other_values_as_json() {
+        let ssl = Change::Setting {
+            key: "ssl".into(),
+            from: "\"full\"".into(),
+            to: "\"strict\"".into(),
+        };
+        assert_eq!(ssl.line(), "~ SETTING ssl full -> strict");
+        let ttl = Change::Setting {
+            key: "browser_cache_ttl".into(),
+            from: "null".into(),
+            to: "14400".into(),
+        };
+        assert_eq!(ttl.line(), "~ SETTING browser_cache_ttl null -> 14400");
+        assert!(!ssl.is_delete());
+    }
+
+    fn state(zone: &str, dnssec: &str) -> DnssecState {
+        DnssecState {
+            zone_status: zone.into(),
+            dnssec: dnssec.into(),
+        }
+    }
+
+    #[test]
+    fn dnssec_is_enabled_only_on_an_active_zone_where_it_is_off() {
+        assert_eq!(
+            plan_dnssec(&state("active", "disabled")),
+            (
+                Some(Change::EnableDnssec {
+                    from: "disabled".into()
+                }),
+                None
+            )
+        );
+        assert_eq!(
+            plan_dnssec(&state("active", "pending-disabled")).0,
+            Some(Change::EnableDnssec {
+                from: "pending-disabled".into()
+            })
+        );
+        assert_eq!(plan_dnssec(&state("active", "active")), (None, None));
+        assert_eq!(plan_dnssec(&state("active", "pending")), (None, None));
+        assert_eq!(
+            plan_dnssec(&state("pending", "disabled")),
+            (
+                None,
+                Some("DNSSEC waits until the zone is active (now pending)".into())
+            )
+        );
+        assert_eq!(
+            Change::EnableDnssec {
+                from: "disabled".into()
+            }
+            .line(),
+            "+ DNSSEC enable (now disabled)"
         );
     }
 

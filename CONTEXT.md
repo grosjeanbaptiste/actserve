@@ -6,6 +6,7 @@
 - `actserve dns-push FILE [--allow-delete]` : montre l'écart, refuse (4) une suppression sans `--allow-delete`, puis applique (suppressions, mises à jour, créations). Sans écart, n'écrit rien. 2 : usage ou fichier invalide ; 1 : fournisseur ou secret en échec.
 - Générique : le fichier donne la zone, le fournisseur (`cloudflare` seul) et le nom du secret actesskey du jeton (`token_secret`). actserve ne connaît aucune zone. Pour Acteble : `acteble_edge/dns/acteble.com.toml`.
 - Domaine pur `domain/dns_zone.rs` (`plan`, normalisation : point final, casse, guillemets TXT, TTL auto si proxy) ; port `DnsZoneRecordsPort` ; adaptateur `CloudflareZone` (API v4, `reqwest` rustls, pages de 100, `$ACTSERVE_CLOUDFLARE_API`). Le jeton ne passe que dans l'en-tête `Authorization`. `DnsProviderPort` (mock) inchangé.
+- Ajout 1 (2026-12-26) : `dnssec = true` (activé seulement sur une zone `active` ; `dns-push` affiche le DS à publier chez le registraire ; `false` refusé) et table `[settings]` générique (`/zones/{id}/settings/{clé}`, valeur en JSON). Rouge vu 7/9 (2 passaient trivialement), puis 13 + 19 verts. Aperçu réel : `ssl full -> strict`, `min_tls_version 1.0 -> 1.2`, DNSSEC en attente (zone `pending`).
 - Tests : 10 unitaires (`dns_zone`), 13 sur le binaire contre un faux Cloudflare (axum) dans `tests/cli_dns_tests.rs`. Rouge vu (23/23) avant le code.
 - Dette notée : `edge_cli.rs` garde un chemin par défaut vers `acteble_edge` (propre à Acteble).
 
