@@ -7,9 +7,10 @@ use crate::application::{
     item_runner::{failed, find_host},
 };
 use crate::domain::{
-    backup::{BACKUP_SCRIPT, archive_name},
+    backup::{archive_name, backup_script},
     errors::DomainError,
     fleet::HostStatus,
+    stack_manifest::StackManifest,
 };
 use crate::ports::outbound::{
     hostname_probe::HostnameProbePort, remote_download::RemoteDownloadPort,
@@ -70,18 +71,25 @@ impl EdgeBackupService {
     pub async fn backup(
         &self,
         name: &str,
+        manifest: &StackManifest,
         dir: &Path,
         stamp: &str,
     ) -> Result<BackupRun, DomainError> {
+        let Some(service) = manifest.service.as_deref() else {
+            return Err(DomainError::ValidationError(format!(
+                "{}: no `service` key, the unit whose data is saved",
+                manifest.source.display()
+            )));
+        };
         let host = find_host(&*self.inventory, name).await?;
         let status = probe_status(&*self.probe, &host).await;
         if status != HostStatus::Ok {
             return Ok(BackupRun::Refused(status));
         }
-        let dest = dir.join(archive_name(stamp));
+        let dest = dir.join(archive_name(&manifest.name, stamp));
         let ran = self
             .download
-            .download(host.ssh_target(), BACKUP_SCRIPT, &dest)
+            .download(host.ssh_target(), &backup_script(service), &dest)
             .await;
         Ok(match ran {
             Ok(out) if out.code == Some(0) => BackupRun::Saved(dest),

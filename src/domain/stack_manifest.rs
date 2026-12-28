@@ -20,6 +20,12 @@ pub struct StackManifest {
     pub secret: String,
     /// The tmpfs path the `.env` passes through on the server.
     pub env_path: String,
+    /// The main systemd user unit of the stack, without `.service` (edge: its Caddy).
+    pub service: Option<String>,
+    /// The Podman network the stack owns.
+    pub network: Option<String>,
+    /// Where backups go, relative to `$HOME`.
+    pub backup_dir: Option<String>,
     /// The manifest file itself, named in every error.
     pub source: PathBuf,
 }
@@ -34,6 +40,28 @@ struct Raw {
     image: String,
     secret: String,
     env_path: String,
+    service: Option<String>,
+    network: Option<String>,
+    backup_dir: Option<String>,
+}
+
+/// A unit or network name goes into shell commands: `[A-Za-z0-9_.-]`, never a leading `-`.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Relative to `$HOME`, without `..`: a backup never lands outside the home.
+fn valid_backup_dir(dir: &str) -> bool {
+    let path = Path::new(dir);
+    !dir.is_empty()
+        && path.is_relative()
+        && path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 impl StackManifest {
@@ -49,6 +77,22 @@ impl StackManifest {
         let raw: Raw = toml::from_str(text).map_err(|e| {
             DomainError::ValidationError(format!("{}: {}", source.display(), e.message()))
         })?;
+        let bad = |what: String| {
+            Err(DomainError::ValidationError(format!(
+                "{}: {what}",
+                source.display()
+            )))
+        };
+        for (key, value) in [("service", &raw.service), ("network", &raw.network)] {
+            if let Some(v) = value.as_deref().filter(|v| !valid_name(v)) {
+                return bad(format!("invalid {key} {v:?}"));
+            }
+        }
+        if let Some(d) = raw.backup_dir.as_deref().filter(|d| !valid_backup_dir(d)) {
+            return bad(format!(
+                "invalid backup_dir {d:?}: relative to $HOME, no `..`"
+            ));
+        }
         let base = source.parent().unwrap_or(Path::new("."));
         Ok(Self {
             name: raw.name,
@@ -58,6 +102,9 @@ impl StackManifest {
             image: raw.image,
             secret: raw.secret,
             env_path: raw.env_path,
+            service: raw.service,
+            network: raw.network,
+            backup_dir: raw.backup_dir,
             source: source.to_path_buf(),
         })
     }

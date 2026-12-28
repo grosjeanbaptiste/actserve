@@ -75,3 +75,44 @@ fn load_reads_the_file_from_disk() {
     assert_eq!(m.files[0], dir.join("Caddyfile"));
     assert_eq!(m.source, path);
 }
+
+#[test]
+fn the_keys_of_one_kind_of_stack_are_optional() {
+    let m = parse(EDGE).unwrap();
+    assert_eq!((m.service, m.network, m.backup_dir), (None, None, None));
+    let m = parse(&format!(
+        "{EDGE}service = \"demo_edge-caddy\"\nnetwork = \"demo_edge\"\nbackup_dir = \"Backups/demo-edge\"\n"
+    ))
+    .unwrap();
+    assert_eq!(m.service.as_deref(), Some("demo_edge-caddy"));
+    assert_eq!(m.network.as_deref(), Some("demo_edge"));
+    assert_eq!(m.backup_dir.as_deref(), Some("Backups/demo-edge"));
+}
+
+#[test]
+fn a_unit_or_network_name_that_could_break_a_shell_command_is_refused() {
+    for line in [
+        "service = \"a b\"",
+        "service = \"x;rm -rf ~\"",
+        "service = \"-x\"",
+        "network = \"n'$(id)\"",
+        "network = \"\"",
+    ] {
+        let e = parse(&format!("{EDGE}{line}\n")).unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("/src/demo/deploy.toml")),
+            "{line}: {e:?}"
+        );
+    }
+}
+
+#[test]
+fn the_backup_directory_is_relative_to_home_and_never_climbs_out() {
+    for bad in ["/tmp/x", "../x", "Backups/../../x", ""] {
+        let e = parse(&format!("{EDGE}backup_dir = \"{bad}\"\n")).unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("backup_dir")),
+            "{bad}: {e:?}"
+        );
+    }
+}

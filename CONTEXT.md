@@ -6,7 +6,8 @@
 - `actserve edge-deploy SERVER FILE [--dry-run]` : plus de `$ACTEBLE_EDGE_DIR` ni de valeur Acteble dans `edge_cli.rs`, `domain/edge_deploy.rs`, `application/edge_deploy_service.rs` (retirés d'`ALLOWED`, 20 restants). Manifeste illisible ou fichier manquant : sortie 1, rien ne tourne.
 - Bootstrap (`ServiceStackDeploy`) : lit le manifeste à chaque démarrage edge ; `stack_wiring.rs` le cherche dans `$ACTEBLE_EDGE_DIR/deploy.toml` jusqu'à `stacks.toml` (tranche 5).
 - 2b-1 : `actserve edge-status SERVER FILE` lit dossier, secret et chemin tmpfs dans le manifeste (validés par `with_remote_env`) ; constantes `EDGE_*` retirées d'`observe.rs` (qui reste dans `ALLOWED` pour `Stack`, tranche 5). Manifeste illisible : sortie 1, rien ne tourne.
-- Reste de la tranche 2 : audit, sauvegarde des certificats, contrôles réseau et Caddy.
+- 2b-2 : clés facultatives `service`, `network`, `backup_dir` (noms vérifiés `[A-Za-z0-9_.-]`, sans `-` en tête ; `backup_dir` relatif sans `..`). `actserve edge-backup SERVER FILE [DIR]` : conteneur `systemd-<service>`, archive `<name>-certs-<stamp>.tar.gz` (avant : `acteble-edge-certs-…`), DIR par défaut `$HOME/<backup_dir>`. Sans `service` ou sans DIR ni `backup_dir` : sortie 1. Rouge vu (compilation) avant le code. `ALLOWED` : 18.
+- Reste de la tranche 2 : audit, contrôles réseau et Caddy.
 
 ## Zone DNS en données : `dns-preview`, `dns-push` — 2026-12-25 (ADR-187, remplace ADR-185)
 
