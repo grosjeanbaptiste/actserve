@@ -1,42 +1,44 @@
-//! The edge deploy: what is copied and the commands run on the server.
-use crate::domain::observe::{EDGE_DIR, EDGE_ENV_PATH};
-
-pub use crate::domain::observe::EDGE_SECRET;
-
-/// What is copied from the edge repository to the server (`sites` and `quadlet` are directories).
-pub const EDGE_FILES: [&str; 4] = ["Caddyfile", "Caddyfile.socket", "sites", "quadlet"];
-pub const EDGE_IMAGE: &str = "ghcr.io/acteble/acteble_edge:latest";
+//! The edge deploy: the commands run on the server, every value read from the stack manifest.
+//! What stays here is the contract (ADR-190 point 4): the image holds `/edge`, which answers
+//! `edge up`; a `.socket` unit goes to systemd, the others to Quadlet.
+use crate::domain::stack_manifest::StackManifest;
 
 /// Where Quadlet reads the user units of the login user (rootless Podman).
 const UNIT_DIR: &str = "$HOME/.config/containers/systemd";
 /// Where systemd reads plain user units: Quadlet ignores `.socket` files.
 const SOCKET_DIR: &str = "$HOME/.config/systemd/user";
 
-pub fn prepare_command() -> String {
-    format!("mkdir -p '{EDGE_DIR}' \"{UNIT_DIR}\" \"{SOCKET_DIR}\"")
+pub fn prepare_command(m: &StackManifest) -> String {
+    format!(
+        "mkdir -p '{}' \"{UNIT_DIR}\" \"{SOCKET_DIR}\"",
+        m.remote_dir
+    )
 }
 
 /// Installs the copied units: `.socket` files to systemd, the others to Quadlet.
 /// Nothing is enabled here; `edge up` starts the sockets.
-pub fn units_command() -> String {
+pub fn units_command(m: &StackManifest) -> String {
     format!(
-        "for f in '{EDGE_DIR}/quadlet'/*; do case \"$f\" in *.socket) cp \"$f\" \"{SOCKET_DIR}/\";; *) cp \"$f\" \"{UNIT_DIR}/\";; esac; done"
+        "for f in '{}/{}'/*; do case \"$f\" in *.socket) cp \"$f\" \"{SOCKET_DIR}/\";; *) cp \"$f\" \"{UNIT_DIR}/\";; esac; done",
+        m.remote_dir, m.units
     )
 }
 
 /// Takes the `/edge` binary out of the image; no socket is mounted. The
 /// temporary container is removed whether the copy worked or not.
-pub fn binary_script() -> String {
+pub fn binary_script(m: &StackManifest) -> String {
+    let (image, dir) = (&m.image, &m.remote_dir);
     format!(
-        "podman pull {EDGE_IMAGE} && id=$(podman create {EDGE_IMAGE} /edge) && podman cp $id:/edge {EDGE_DIR}/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
+        "podman pull {image} && id=$(podman create {image} /edge) && podman cp $id:/edge {dir}/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
     )
 }
 
 /// Keeps the config (domains only) where the Caddy unit reads it (`EnvironmentFile=`),
 /// then lets the edge enable the sites, reload the units and start or reload Caddy.
 /// The config arrives on the server's tmpfs; the caller removes that copy.
-pub fn start_command() -> String {
+pub fn start_command(m: &StackManifest) -> String {
+    let (env, dir) = (&m.env_path, &m.remote_dir);
     format!(
-        "install -m 600 {EDGE_ENV_PATH} '{EDGE_DIR}/.env' && cd '{EDGE_DIR}' && ./edge up --runtime podman --env-file {EDGE_DIR}/.env"
+        "install -m 600 {env} '{dir}/.env' && cd '{dir}' && ./edge up --runtime podman --env-file {dir}/.env"
     )
 }

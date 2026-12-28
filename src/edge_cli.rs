@@ -1,6 +1,6 @@
-//! `actserve edge-deploy NAME [--dry-run]`. The files come from `$ACTEBLE_EDGE_DIR`
-//! (default `~/Source/Acteble/acteble_edge`); scp is `$ACTSERVE_SCP`, secrets `$ACTSERVE_ACTESSKEY`.
-use std::path::PathBuf;
+//! `actserve edge-deploy SERVER FILE [--dry-run]`. FILE is the edge stack's manifest,
+//! `deploy.toml` (ADR-190); scp is `$ACTSERVE_SCP`, secrets `$ACTSERVE_ACTESSKEY`.
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -10,9 +10,10 @@ use crate::adapters::outbound::system::{
 };
 use crate::application::edge_deploy_service::EdgeDeployService;
 use crate::deploy_cli::{CliResult, finish, split_flag};
+use crate::domain::stack_manifest::StackManifest;
 use crate::fleet_cli::inventory_and_ssh;
 
-const USAGE: &str = "usage: actserve edge-deploy NAME [--dry-run]";
+const USAGE: &str = "usage: actserve edge-deploy SERVER FILE [--dry-run]";
 
 pub(crate) fn service() -> Result<EdgeDeployService, Box<dyn std::error::Error>> {
     let (inventory, ssh) = inventory_and_ssh()?;
@@ -27,22 +28,18 @@ pub(crate) fn service() -> Result<EdgeDeployService, Box<dyn std::error::Error>>
     ))
 }
 
-pub(crate) fn edge_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(std::env::var("ACTEBLE_EDGE_DIR")
-        .map(PathBuf::from)
-        .or_else(|_| {
-            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_edge"))
-        })?)
-}
-
 pub async fn run_edge_deploy(args: &[String]) -> CliResult {
     let parsed = split_flag(args).and_then(|(rest, dry)| match rest.as_slice() {
-        [name] => Some((*name, dry)),
+        [name, file] => Some((*name, *file, dry)),
         _ => None,
     });
-    let Some((name, dry_run)) = parsed else {
+    let Some((name, file, dry_run)) = parsed else {
         eprintln!("{USAGE}");
         return Ok(ExitCode::from(2));
     };
-    finish(name, service()?.deploy(name, &edge_dir()?, dry_run).await)
+    let run = match StackManifest::load(Path::new(file)) {
+        Ok(manifest) => service()?.deploy(name, &manifest, dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }

@@ -59,7 +59,7 @@ fn a_missing_caddy_fails_naming_the_edge_files_the_deploy_needs() {
     let out = run(&dir, &ssh, &["edge", "acteble"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        text(&out).contains("edge caddy     fail (") && text(&out).contains("ACTEBLE_EDGE_DIR"),
+        text(&out).contains("edge caddy     fail (") && text(&out).contains("no-edge/deploy.toml"),
         "{}",
         text(&out)
     );

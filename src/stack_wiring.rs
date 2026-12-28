@@ -1,5 +1,7 @@
-//! The real `StackDeployPort` for the CLI: edge and cdn deploy services with
-//! their local directories (`$ACTEBLE_EDGE_DIR`, `$ACTEBLE_CDN_DIR`).
+//! The real `StackDeployPort` for the CLI: the edge deploy with the manifest of its
+//! directory (`$ACTEBLE_EDGE_DIR/deploy.toml`), the cdn deploy with `$ACTEBLE_CDN_DIR`.
+//! Until `stacks.toml` (ADR-190 slice 5) names the manifests, the directory stays a variable.
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::application::stack_deployer::ServiceStackDeploy;
@@ -9,7 +11,15 @@ pub(crate) fn stack_deploy() -> Result<Arc<ServiceStackDeploy>, Box<dyn std::err
     Ok(Arc::new(ServiceStackDeploy::new(
         edge_cli::service()?,
         cdn_cli::service()?,
-        &edge_cli::edge_dir()?,
+        &edge_dir()?.join("deploy.toml"),
         &cdn_cli::cdn_dir()?,
     )))
+}
+
+fn edge_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(std::env::var("ACTEBLE_EDGE_DIR")
+        .map(PathBuf::from)
+        .or_else(|_| {
+            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_edge"))
+        })?)
 }

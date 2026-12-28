@@ -1,4 +1,11 @@
-# actserve — état au 2026-12-25
+# actserve — état au 2026-12-28
+
+## Manifeste de pile : `edge-deploy SERVER FILE` — 2026-12-28 (ADR-190 tranche 2a)
+
+- `domain/stack_manifest.rs` : `StackManifest::load|parse` lit `deploy.toml` (`name`, `remote_dir`, `files`, `units`, `image`, `secret`, `env_path`) ; clé inconnue ou absente refusée en nommant le fichier ; `files` rendus absolus contre le dossier du manifeste.
+- `actserve edge-deploy SERVER FILE [--dry-run]` : plus de `$ACTEBLE_EDGE_DIR` ni de valeur Acteble dans `edge_cli.rs`, `domain/edge_deploy.rs`, `application/edge_deploy_service.rs` (retirés d'`ALLOWED`, 20 restants). Manifeste illisible ou fichier manquant : sortie 1, rien ne tourne.
+- Bootstrap (`ServiceStackDeploy`) : lit le manifeste à chaque démarrage edge ; `stack_wiring.rs` le cherche dans `$ACTEBLE_EDGE_DIR/deploy.toml` jusqu'à `stacks.toml` (tranche 5).
+- Reste de la tranche 2 : `edge-status`, audit, sauvegarde des certificats, contrôles réseau et Caddy.
 
 ## Zone DNS en données : `dns-preview`, `dns-push` — 2026-12-25 (ADR-187, remplace ADR-185)
 
@@ -9,7 +16,7 @@
 - Ajout 1 (2026-12-26) : `dnssec = true` (activé seulement sur une zone `active` ; `dns-push` affiche le DS à publier chez le registraire ; `false` refusé) et table `[settings]` générique (`/zones/{id}/settings/{clé}`, valeur en JSON). Rouge vu 7/9 (2 passaient trivialement), puis 13 + 19 verts. Aperçu réel : `ssl full -> strict`, `min_tls_version 1.0 -> 1.2`, DNSSEC en attente (zone `pending`).
 - Liste `pages = [{ project, domain }]` (2026-12-28) : `dns-preview` montre `+ PAGES domaine -> projet` pour un domaine que le projet Pages du compte de la zone n'a pas ; `dns-push` le rattache (`POST /accounts/{compte}/pages/projects/{projet}/domains`, compte lu sur la zone). Le CNAME reste dans `records`. Ajout seulement : un domaine en trop n'est jamais détaché. Projet absent : code 1 avec le message de Cloudflare.
 - Tests : 10 unitaires (`dns_zone`), 13 sur le binaire contre un faux Cloudflare (axum) dans `tests/cli_dns_tests.rs`. Rouge vu (23/23) avant le code.
-- Dette notée : `edge_cli.rs` garde un chemin par défaut vers `acteble_edge` (propre à Acteble).
+- Dette notée : `edge_cli.rs` garde un chemin par défaut vers `acteble_edge` (propre à Acteble). *(payée le 2026-12-28, ADR-190 tranche 2a.)*
 
 ## Mergé le 2026-11-30
 
