@@ -1,5 +1,6 @@
-//! `actserve edge-backup NAME [DIR]`: DIR defaults to `$HOME/Backups/acteble-edge`.
-//! Exit 0 saved, 1 failed, 3 not the expected host, 2 unknown name or usage.
+//! `actserve edge-backup SERVER FILE [DIR]`: FILE is the edge's manifest (ADR-190); DIR
+//! defaults to its `backup_dir` under `$HOME`.
+//! Exit 0 saved, 1 failed (or manifest refused), 3 not the expected host, 2 unknown name or usage.
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -9,10 +10,10 @@ use crate::adapters::outbound::system::{
 };
 use crate::application::edge_backup_service::{EdgeBackupService, exit_code, render};
 use crate::deploy_cli::CliResult;
-use crate::domain::{backup::DEFAULT_DIR, errors::DomainError};
+use crate::domain::{errors::DomainError, stack_manifest::StackManifest};
 use crate::fleet_cli::inventory_and_ssh;
 
-const USAGE: &str = "usage: actserve edge-backup NAME [DIR]";
+const USAGE: &str = "usage: actserve edge-backup SERVER FILE [DIR]";
 
 fn service() -> Result<EdgeBackupService, Box<dyn std::error::Error>> {
     let (inventory, ssh) = inventory_and_ssh()?;
@@ -23,27 +24,44 @@ fn service() -> Result<EdgeBackupService, Box<dyn std::error::Error>> {
     ))
 }
 
-fn directory(given: Option<&String>) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    match given {
-        Some(dir) => Ok(PathBuf::from(dir)),
-        None => Ok(PathBuf::from(std::env::var("HOME")?).join(DEFAULT_DIR)),
+fn directory(given: Option<&String>, m: &StackManifest) -> Result<PathBuf, DomainError> {
+    match (given, &m.backup_dir) {
+        (Some(dir), _) => Ok(PathBuf::from(dir)),
+        (None, Some(dir)) => {
+            let home = std::env::var("HOME").map_err(|_| {
+                DomainError::ValidationError("HOME is not set, give DIR".to_string())
+            })?;
+            Ok(PathBuf::from(home).join(dir))
+        }
+        (None, None) => Err(DomainError::ValidationError(format!(
+            "{}: no `backup_dir` key, give DIR",
+            m.source.display()
+        ))),
     }
 }
 
 pub async fn run_edge_backup(args: &[String]) -> CliResult {
-    let [name, rest @ ..] = args else {
+    let [name, file, rest @ ..] = args else {
         eprintln!("{USAGE}");
         return Ok(ExitCode::from(2));
     };
-    if name.starts_with('-') || rest.len() > 1 || rest.iter().any(|a| a.starts_with('-')) {
+    if name.starts_with('-')
+        || file.starts_with('-')
+        || rest.len() > 1
+        || rest.iter().any(|a| a.starts_with('-'))
+    {
         eprintln!("{USAGE}");
         return Ok(ExitCode::from(2));
     }
     let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S").to_string();
-    match service()?
-        .backup(name, &directory(rest.first())?, &stamp)
-        .await
-    {
+    let run = match StackManifest::load(std::path::Path::new(file)) {
+        Ok(m) => match directory(rest.first(), &m) {
+            Ok(dir) => service()?.backup(name, &m, &dir, &stamp).await,
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(e),
+    };
+    match run {
         Ok(run) => {
             let text = render(name, &run);
             if exit_code(&run) == 1 {
@@ -56,6 +74,10 @@ pub async fn run_edge_backup(args: &[String]) -> CliResult {
         Err(DomainError::NotFound { id, .. }) => {
             eprintln!("actserve: unknown server: {id}");
             Ok(ExitCode::from(2))
+        }
+        Err(DomainError::ValidationError(m)) => {
+            eprintln!("actserve: {m}");
+            Ok(ExitCode::from(1))
         }
         Err(e) => Err(e.into()),
     }
