@@ -28,6 +28,7 @@ pub mod runtime;
 pub mod secret;
 pub mod server;
 pub mod stack;
+pub mod stack_manifest;
 pub mod stacks;
 pub mod tls;
 pub mod workflow;

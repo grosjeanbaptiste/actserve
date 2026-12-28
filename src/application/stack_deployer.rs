@@ -8,17 +8,18 @@ use crate::application::{
 use crate::domain::{
     errors::DomainError,
     harden::{ItemOutcome, ItemReport},
+    stack_manifest::StackManifest,
     stacks::DeployOutcome,
 };
 use crate::ports::outbound::stack_deploy::StackDeployPort;
 
-/// The real `StackDeployPort`: `"edge"` is the edge deploy, `"cdn"` the cdn
+/// The real `StackDeployPort`: `"edge"` is the edge deploy of its manifest, `"cdn"` the cdn
 /// deploy. The caller (`StacksService`) already checked the host, so the
 /// services run on the bare target. Any other stack is refused by name.
 pub struct ServiceStackDeploy {
     edge: EdgeDeployService,
     cdn: CdnDeployService,
-    edge_dir: PathBuf,
+    edge_manifest: PathBuf,
     cdn_dir: PathBuf,
 }
 
@@ -26,13 +27,13 @@ impl ServiceStackDeploy {
     pub fn new(
         edge: EdgeDeployService,
         cdn: CdnDeployService,
-        edge_dir: &Path,
+        edge_manifest: &Path,
         cdn_dir: &Path,
     ) -> Self {
         Self {
             edge,
             cdn,
-            edge_dir: edge_dir.to_path_buf(),
+            edge_manifest: edge_manifest.to_path_buf(),
             cdn_dir: cdn_dir.to_path_buf(),
         }
     }
@@ -52,11 +53,10 @@ fn outcome(reports: &[ItemReport]) -> DeployOutcome {
 impl StackDeployPort for ServiceStackDeploy {
     async fn start(&self, ssh_target: &str, stack: &str) -> Result<DeployOutcome, DomainError> {
         let ran = match stack {
-            "edge" => {
-                self.edge
-                    .deploy_verified(ssh_target, &self.edge_dir, false)
-                    .await
-            }
+            "edge" => match StackManifest::load(&self.edge_manifest) {
+                Ok(m) => self.edge.deploy_verified(ssh_target, &m, false).await,
+                Err(e) => Err(e),
+            },
             "cdn" => {
                 self.cdn
                     .deploy_verified(ssh_target, &self.cdn_dir, false)
@@ -70,7 +70,7 @@ impl StackDeployPort for ServiceStackDeploy {
         };
         Ok(match ran {
             Ok(reports) => outcome(&reports),
-            // Only the local file check can fail here; it is reported, not raised.
+            // Only the local checks (manifest, files) can fail here; reported, not raised.
             Err(e) => DeployOutcome::Unavailable(e.to_string()),
         })
     }

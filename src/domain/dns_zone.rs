@@ -371,7 +371,7 @@ mod tests {
     fn a_changed_ttl_priority_or_proxy_is_an_update() {
         let old = rec("api", "A", "192.0.2.1");
         let new = ZoneRecord::new(Z, "api", "A", "192.0.2.1", 300, None, false);
-        let changes = plan(&[new.clone()], &[live("1", old.clone())]);
+        let changes = plan(std::slice::from_ref(&new), &[live("1", old.clone())]);
         assert_eq!(
             changes,
             vec![Change::Update {
@@ -392,7 +392,7 @@ mod tests {
         let old = rec("api", "A", "192.0.2.1");
         let new = rec("api", "A", "192.0.2.2");
         assert_eq!(
-            plan(&[new.clone()], &[live("1", old.clone())]),
+            plan(std::slice::from_ref(&new), &[live("1", old.clone())]),
             vec![Change::Update {
                 id: "1".into(),
                 from: old,

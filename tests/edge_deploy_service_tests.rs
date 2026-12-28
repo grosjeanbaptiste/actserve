@@ -11,6 +11,7 @@ use actserve::domain::{
     fleet::{FleetHost, HostStatus},
     harden::ItemOutcome,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use actserve::ports::outbound::{
     hostname_probe::HostnameProbePort,
@@ -120,8 +121,20 @@ fn service(o: Opts) -> (EdgeDeployService, Arc<Log>) {
     );
     (s, log)
 }
-fn dir() -> &'static Path {
-    Path::new("/src/edge")
+fn manifest() -> StackManifest {
+    StackManifest::parse(
+        r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile", "Caddyfile.socket", "sites", "quadlet"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+"#,
+        Path::new("/src/edge/deploy.toml"),
+    )
+    .unwrap()
 }
 fn items(run: &HardenRun) -> Vec<(&'static str, ItemOutcome)> {
     match run {
@@ -136,24 +149,24 @@ fn names(run: &HardenRun) -> Vec<&'static str> {
 #[tokio::test]
 async fn a_deploy_runs_every_step_in_order_and_cleans_the_env_file() {
     let (s, log) = service(opts());
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &manifest(), false).await.unwrap();
     assert_eq!(names(&run), ["prepare", "copy", "units", "binary", "start"]);
     assert!(items(&run).iter().all(|(_, o)| *o == ItemOutcome::Applied));
     assert_eq!(exit_code(&run), 0);
     let l = log.all();
     assert_eq!(l[0], "secret ghcr-read-packages");
-    assert_eq!(l[1], "secret acteble-edge-prod");
+    assert_eq!(l[1], "secret demo-edge-prod");
     assert_eq!(
         l[2],
-        "shell ta [-] mkdir -p '/opt/acteble/edge' \"$HOME/.config/containers/systemd\" \"$HOME/.config/systemd/user\""
+        "shell ta [-] mkdir -p '/srv/demo/edge' \"$HOME/.config/containers/systemd\" \"$HOME/.config/systemd/user\""
     );
     assert_eq!(
         l[3],
-        "copy ta /src/edge/Caddyfile,/src/edge/Caddyfile.socket,/src/edge/sites,/src/edge/quadlet -> /opt/acteble/edge"
+        "copy ta /src/edge/Caddyfile,/src/edge/Caddyfile.socket,/src/edge/sites,/src/edge/quadlet -> /srv/demo/edge"
     );
     assert_eq!(
         l[4],
-        "shell ta [-] for f in '/opt/acteble/edge/quadlet'/*; do case \"$f\" in *.socket) cp \"$f\" \"$HOME/.config/systemd/user/\";; *) cp \"$f\" \"$HOME/.config/containers/systemd/\";; esac; done"
+        "shell ta [-] for f in '/srv/demo/edge/quadlet'/*; do case \"$f\" in *.socket) cp \"$f\" \"$HOME/.config/systemd/user/\";; *) cp \"$f\" \"$HOME/.config/containers/systemd/\";; esac; done"
     );
     assert!(
         l[5].starts_with("shell ta [value-of-ghcr-read-packages] podman login ghcr.io"),
@@ -161,27 +174,27 @@ async fn a_deploy_runs_every_step_in_order_and_cleans_the_env_file() {
         l[5]
     );
     assert!(
-        l[5].contains("podman cp $id:/edge /opt/acteble/edge/edge"),
+        l[5].contains("podman cp $id:/edge /srv/demo/edge/edge"),
         "{}",
         l[5]
     );
     assert!(l[5].contains("podman logout ghcr.io") && !l[5].contains("docker"));
     assert_eq!(
         l[6],
-        "shell ta [value-of-acteble-edge-prod] umask 077 && cat > '/dev/shm/acteble-edge.env'"
+        "shell ta [value-of-demo-edge-prod] umask 077 && cat > '/dev/shm/demo-edge.env'"
     );
     assert_eq!(
         l[7],
-        "shell ta [-] install -m 600 /dev/shm/acteble-edge.env '/opt/acteble/edge/.env' && cd '/opt/acteble/edge' && ./edge up --runtime podman --env-file /opt/acteble/edge/.env"
+        "shell ta [-] install -m 600 /dev/shm/demo-edge.env '/srv/demo/edge/.env' && cd '/srv/demo/edge' && ./edge up --runtime podman --env-file /srv/demo/edge/.env"
     );
-    assert_eq!(l[8], "shell ta [-] rm -f '/dev/shm/acteble-edge.env'");
+    assert_eq!(l[8], "shell ta [-] rm -f '/dev/shm/demo-edge.env'");
     assert_eq!(l.len(), 9);
 }
 
 #[tokio::test]
 async fn a_dry_run_touches_nothing_and_reads_no_secret() {
     let (s, log) = service(opts());
-    let run = s.deploy("a", dir(), true).await.unwrap();
+    let run = s.deploy("a", &manifest(), true).await.unwrap();
     assert_eq!(
         render("a", &run),
         "edge-deploy prepare   would apply\nedge-deploy copy      would apply\nedge-deploy units     would apply\nedge-deploy binary    would apply\nedge-deploy start     would apply\n"
@@ -196,9 +209,9 @@ async fn a_missing_edge_file_is_a_validation_error_in_both_modes_and_runs_nothin
             missing: vec!["/src/edge/sites".into()],
             ..opts()
         });
-        let e = s.deploy("a", dir(), dry).await.unwrap_err();
+        let e = s.deploy("a", &manifest(), dry).await.unwrap_err();
         assert!(
-            matches!(&e, DomainError::ValidationError(m) if m.contains("sites") && m.contains("ACTEBLE_EDGE_DIR")),
+            matches!(&e, DomainError::ValidationError(m) if m.contains("sites") && m.contains("/src/edge/deploy.toml")),
             "{e:?}"
         );
         assert!(log.all().is_empty());
@@ -211,7 +224,7 @@ async fn another_host_is_refused_before_anything_runs() {
         host: "other",
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &manifest(), false).await.unwrap();
     assert!(matches!(
         run,
         HardenRun::Refused(HostStatus::WrongHost { .. })
@@ -221,12 +234,12 @@ async fn another_host_is_refused_before_anything_runs() {
 
 #[tokio::test]
 async fn a_locked_secret_stops_before_the_server_is_touched() {
-    for locked in ["ghcr-read-packages", "acteble-edge-prod"] {
+    for locked in ["ghcr-read-packages", "demo-edge-prod"] {
         let (s, log) = service(Opts {
             locked: vec![locked],
             ..opts()
         });
-        let run = s.deploy("a", dir(), false).await.unwrap();
+        let run = s.deploy("a", &manifest(), false).await.unwrap();
         let got = items(&run);
         assert!(
             matches!(&got[0], ("secrets", ItemOutcome::Failed(m)) if m.contains("locked")),
@@ -279,7 +292,7 @@ async fn each_failing_step_stops_the_ones_after_it() {
     ];
     for (o, failing, count) in cases {
         let (s, log) = service(o);
-        let run = s.deploy("a", dir(), false).await.unwrap();
+        let run = s.deploy("a", &manifest(), false).await.unwrap();
         let got = items(&run);
         assert_eq!(got.len(), count, "{failing}: {got:?}");
         assert!(
@@ -300,7 +313,7 @@ async fn a_failing_start_fails_the_deploy_and_still_removes_the_env_file() {
         shell: vec![("./edge up", 1)],
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &manifest(), false).await.unwrap();
     let got = items(&run);
     assert!(
         matches!(&got[4], ("start", ItemOutcome::Failed(m)) if m.contains("boom")),
@@ -309,7 +322,7 @@ async fn a_failing_start_fails_the_deploy_and_still_removes_the_env_file() {
     assert_eq!(exit_code(&run), 1);
     assert_eq!(
         log.all().last().unwrap(),
-        "shell ta [-] rm -f '/dev/shm/acteble-edge.env'"
+        "shell ta [-] rm -f '/dev/shm/demo-edge.env'"
     );
 }
 
@@ -319,7 +332,7 @@ async fn a_verified_target_runs_the_same_steps_without_asking_the_inventory() {
         host: "someone-else",
         ..opts()
     });
-    let reports = s.deploy_verified("ta", dir(), false).await.unwrap();
+    let reports = s.deploy_verified("ta", &manifest(), false).await.unwrap();
     let got: Vec<_> = reports
         .iter()
         .map(|r| (r.item, r.outcome.clone()))
@@ -339,7 +352,10 @@ async fn a_verified_target_with_a_missing_file_is_a_validation_error() {
         missing: vec!["/src/edge/Caddyfile".into()],
         ..opts()
     });
-    let e = s.deploy_verified("ta", dir(), false).await.unwrap_err();
+    let e = s
+        .deploy_verified("ta", &manifest(), false)
+        .await
+        .unwrap_err();
     assert!(
         matches!(&e, DomainError::ValidationError(m) if m.contains("Caddyfile")),
         "{e:?}"

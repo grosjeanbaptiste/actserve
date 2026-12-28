@@ -99,6 +99,21 @@ fn deployer(
     locked: bool,
 ) -> (ServiceStackDeploy, Arc<Log>) {
     let log = Arc::new(Log::default());
+    let (edge, cdn) = services_with(log.clone(), shell, missing, locked);
+    let d = ServiceStackDeploy::new(edge, cdn, &edge_manifest(), Path::new("/src/cdn"));
+    (d, log)
+}
+
+fn services(log: Arc<Log>) -> (EdgeDeployService, CdnDeployService) {
+    services_with(log, vec![], vec![], false)
+}
+
+fn services_with(
+    log: Arc<Log>,
+    shell: Vec<(&'static str, i32)>,
+    missing: Vec<PathBuf>,
+    locked: bool,
+) -> (EdgeDeployService, CdnDeployService) {
     let edge = EdgeDeployService::new(
         Arc::new(Inventory),
         Arc::new(Probe),
@@ -113,8 +128,28 @@ fn deployer(
         Arc::new(Copy(log.clone(), missing)),
         Arc::new(Store(locked)),
     );
-    let d = ServiceStackDeploy::new(edge, cdn, Path::new("/src/edge"), Path::new("/src/cdn"));
-    (d, log)
+    (edge, cdn)
+}
+
+/// The edge manifest, on disk: the bootstrap reads it at start.
+fn edge_manifest() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("actserve-stackdeploy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("deploy.toml");
+    std::fs::write(
+        &path,
+        r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile", "quadlet"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+"#,
+    )
+    .unwrap();
+    path
 }
 
 #[tokio::test]
@@ -122,7 +157,11 @@ async fn the_edge_is_started_by_the_edge_deploy() {
     let (d, log) = deployer(vec![], vec![], false);
     assert_eq!(d.start("ta", "edge").await.unwrap(), DeployOutcome::Started);
     let l = log.all();
-    assert!(l.iter().any(|c| c.contains("/src/edge/Caddyfile")), "{l:?}");
+    let caddyfile = edge_manifest().with_file_name("Caddyfile");
+    assert!(
+        l.iter().any(|c| c.contains(caddyfile.to_str().unwrap())),
+        "{l:?}"
+    );
     assert!(l.iter().any(|c| c.contains("./edge up")));
     assert!(!l.iter().any(|c| c.contains("/src/cdn")));
 }
@@ -137,7 +176,7 @@ async fn the_cdn_is_started_by_the_cdn_deploy() {
             .any(|c| c.contains("/src/cdn/quadlet/acteble_cdn-minio.kube")),
         "{l:?}"
     );
-    assert!(!l.iter().any(|c| c.contains("/src/edge")));
+    assert!(!l.iter().any(|c| c.contains("/srv/demo/edge")));
 }
 
 #[tokio::test]
@@ -167,6 +206,23 @@ async fn a_missing_local_file_is_reported_as_unavailable_with_the_variable_to_se
     match d.start("ta", "cdn").await.unwrap() {
         DeployOutcome::Unavailable(m) => assert!(m.contains("ACTEBLE_CDN_DIR"), "{m}"),
         DeployOutcome::Started => panic!("started without its files"),
+    }
+    assert!(log.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_edge_manifest_is_reported_as_unavailable_naming_it() {
+    let (_, log) = deployer(vec![], vec![], false);
+    let (edge, cdn) = services(log.clone());
+    let d = ServiceStackDeploy::new(
+        edge,
+        cdn,
+        Path::new("/nowhere/deploy.toml"),
+        Path::new("/src/cdn"),
+    );
+    match d.start("ta", "edge").await.unwrap() {
+        DeployOutcome::Unavailable(m) => assert!(m.contains("/nowhere/deploy.toml"), "{m}"),
+        DeployOutcome::Started => panic!("started without its manifest"),
     }
     assert!(log.all().is_empty());
 }
