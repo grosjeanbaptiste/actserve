@@ -28,11 +28,16 @@ struct Cf {
     settings: BTreeMap<String, Value>,
     /// Bodies of the PATCH requests, by path.
     patches: Vec<(String, Value)>,
+    /// Pages project to its custom domains; a project absent here does not exist.
+    pages: BTreeMap<String, Vec<String>>,
+    /// Bodies of the POST requests to Pages, by path.
+    pages_posts: Vec<(String, Value)>,
 }
 type Shared = Arc<Mutex<Cf>>;
 
 const TOKEN: &str = "Bearer value-of-zone-token";
 const ZONE_ID: &str = "z1";
+const ACCOUNT_ID: &str = "a1";
 
 fn ok(result: Value) -> (StatusCode, Json<Value>) {
     (
@@ -86,7 +91,9 @@ async fn zones(
     match q.get("name").map(String::as_str) {
         Some("example.org") => {
             let status = cf.lock().unwrap().zone_status.clone();
-            ok(json!([{"id": ZONE_ID, "name": "example.org", "status": status}]))
+            ok(
+                json!([{"id": ZONE_ID, "name": "example.org", "status": status, "account": {"id": ACCOUNT_ID}}]),
+            )
         }
         _ => ok(json!([])),
     }
@@ -156,6 +163,50 @@ async fn setting_patch(
     cf.patches.push((u.path().to_string(), body.clone()));
     cf.settings.insert(key.clone(), body["value"].clone());
     ok(json!({"id": key, "value": body["value"]}))
+}
+
+async fn pages_get(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+    Path((_, project)): Path<(String, String)>,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    match cf.lock().unwrap().pages.get(&project) {
+        Some(domains) => ok(Value::Array(
+            domains
+                .iter()
+                .map(|d| json!({"name": d, "status": "active"}))
+                .collect(),
+        )),
+        None => fail(StatusCode::NOT_FOUND, "Project not found"),
+    }
+}
+
+async fn pages_post(
+    State(cf): State<Shared>,
+    m: Method,
+    u: Uri,
+    h: HeaderMap,
+    Path((_, project)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    if let Err(e) = enter(&cf, &m, &u, &h) {
+        return e;
+    }
+    let mut cf = cf.lock().unwrap();
+    cf.pages_posts.push((u.path().to_string(), body.clone()));
+    let name = body["name"].as_str().unwrap_or("").to_string();
+    match cf.pages.get_mut(&project) {
+        Some(domains) => {
+            domains.push(name.clone());
+            ok(json!({"name": name, "status": "initializing"}))
+        }
+        None => fail(StatusCode::NOT_FOUND, "Project not found"),
+    }
 }
 
 /// Lists two records a page, so that a zone of more than two needs paging.
@@ -255,6 +306,10 @@ fn serve(cf: Shared) -> String {
                     get(setting_get).patch(setting_patch),
                 )
                 .route("/zones/{zone}/dns_records", get(list).post(create))
+                .route(
+                    "/accounts/{account}/pages/projects/{project}/domains",
+                    get(pages_get).post(pages_post),
+                )
                 .route(
                     "/zones/{zone}/dns_records/{id}",
                     axum::routing::put(update).delete(delete),
@@ -724,4 +779,61 @@ fn dnssec_false_is_refused_as_invalid() {
         text(&out.stderr)
     );
     assert_eq!(env.requests(), 0);
+}
+
+fn with_pages() -> String {
+    format!(
+        "{ZONE_FILE}\npages = [\n  {{ project = \"site\", domain = \"www\" }},\n  {{ project = \"site\", domain = \"@\" }},\n]\n"
+    )
+}
+
+#[test]
+fn a_file_without_pages_never_reads_them() {
+    let env = Env::new("nopages", in_step());
+    env.preview();
+    let seen = env.cf.lock().unwrap().seen.clone();
+    assert!(seen.iter().all(|s| !s.contains("/pages/")), "{seen:?}");
+}
+
+#[test]
+fn a_missing_pages_domain_is_shown_then_attached_to_the_project_of_the_zone_account() {
+    let env = Env::new("pages-gap", in_step());
+    env.cf
+        .lock()
+        .unwrap()
+        .pages
+        .insert("site".into(), vec!["example.org".into()]);
+    env.write_file(&with_pages());
+    let out = env.preview();
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("+ PAGES www.example.org -> site"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("1 corrections"), "{stdout}");
+    assert!(env.writes().is_empty(), "{:?}", env.writes());
+    let out = env.push(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        env.cf.lock().unwrap().pages_posts.clone(),
+        vec![(
+            "/accounts/a1/pages/projects/site/domains".to_string(),
+            json!({"name": "www.example.org"})
+        )]
+    );
+    assert_eq!(env.preview().status.code(), Some(0));
+}
+
+#[test]
+fn a_pages_project_the_account_lacks_exits_1_with_the_provider_message() {
+    let env = Env::new("pages-none", in_step());
+    env.write_file(&with_pages());
+    let out = env.preview();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("Project not found"),
+        "{}",
+        text(&out.stderr)
+    );
 }

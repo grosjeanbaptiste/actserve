@@ -16,6 +16,8 @@ pub trait DnsZoneRecordsPort: Send + Sync {
     /// The value of each named setting, as JSON text.
     async fn settings(&self, keys: &[String]) -> Result<BTreeMap<String, String>, DomainError>;
     async fn dnssec(&self) -> Result<DnssecState, DomainError>;
+    /// The custom domains of a Pages project of the zone's account.
+    async fn pages_domains(&self, project: &str) -> Result<Vec<String>, DomainError>;
     /// Applies one change; returns what the operator must do next, if anything.
     async fn apply(&self, change: &Change) -> Result<Option<String>, DomainError>;
 }

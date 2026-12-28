@@ -22,7 +22,7 @@ pub struct CloudflareZone {
     token: SecretValue,
     zone: String,
     /// The zone's id and status, read once.
-    found: OnceCell<(String, String)>,
+    found: OnceCell<(String, String, String)>,
 }
 
 fn failed(reason: impl Into<String>, details: Option<String>) -> DomainError {
@@ -111,7 +111,8 @@ impl CloudflareZone {
         Ok(&self.found().await?.0)
     }
 
-    async fn found(&self) -> Result<&(String, String), DomainError> {
+    /// Zone id, zone status and account id, read once.
+    async fn found(&self) -> Result<&(String, String, String), DomainError> {
         self.found
             .get_or_try_init(|| async {
                 let answer = self
@@ -128,6 +129,7 @@ impl CloudflareZone {
                         (
                             id.to_string(),
                             zone["status"].as_str().unwrap_or("").to_string(),
+                            zone["account"]["id"].as_str().unwrap_or("").to_string(),
                         )
                     })
                     .ok_or_else(|| DomainError::NotFound {
@@ -136,6 +138,13 @@ impl CloudflareZone {
                     })
             })
             .await
+    }
+
+    async fn pages_path(&self, project: &str) -> Result<String, DomainError> {
+        let account = &self.found().await?.2;
+        Ok(format!(
+            "/accounts/{account}/pages/projects/{project}/domains"
+        ))
     }
 
     fn live(&self, r: &Value) -> Option<LiveRecord> {
@@ -205,7 +214,7 @@ impl DnsZoneRecordsPort for CloudflareZone {
     }
 
     async fn dnssec(&self) -> Result<DnssecState, DomainError> {
-        let (zone, zone_status) = self.found().await?;
+        let (zone, zone_status, _) = self.found().await?;
         let answer = self
             .call(reqwest::Method::GET, &format!("/zones/{zone}/dnssec"), None)
             .await?;
@@ -218,7 +227,28 @@ impl DnsZoneRecordsPort for CloudflareZone {
         })
     }
 
+    async fn pages_domains(&self, project: &str) -> Result<Vec<String>, DomainError> {
+        let answer = self
+            .call(reqwest::Method::GET, &self.pages_path(project).await?, None)
+            .await?;
+        Ok(answer["result"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["name"].as_str().map(str::to_string))
+            .collect())
+    }
+
     async fn apply(&self, change: &Change) -> Result<Option<String>, DomainError> {
+        if let Change::AttachPages(p) = change {
+            self.call(
+                reqwest::Method::POST,
+                &self.pages_path(&p.project).await?,
+                Some(json!({ "name": p.domain })),
+            )
+            .await?;
+            return Ok(None);
+        }
         let zone = self.zone_id().await?;
         if let Change::EnableDnssec { .. } = change {
             let answer = self
@@ -259,7 +289,7 @@ impl DnsZoneRecordsPort for CloudflareZone {
                 )
                 .await
             }
-            Change::EnableDnssec { .. } => return Ok(None),
+            Change::EnableDnssec { .. } | Change::AttachPages(_) => return Ok(None),
             Change::Delete { id, .. } => {
                 self.call(reqwest::Method::DELETE, &format!("{records}/{id}"), None)
                     .await

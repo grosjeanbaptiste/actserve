@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    dns_zone::{Change, DesiredZone, plan, plan_dnssec, plan_settings},
+    dns_zone::{Change, DesiredZone, plan, plan_dnssec, plan_pages, plan_settings},
     errors::DomainError,
 };
 use crate::ports::outbound::dns_zone_records::DnsZoneRecordsPort;
@@ -47,6 +47,18 @@ impl DnsZoneService {
                 &want.settings,
                 &self.records.settings(&keys).await?,
             ));
+        }
+        if !want.pages.is_empty() {
+            let mut have = std::collections::BTreeMap::new();
+            for p in &want.pages {
+                if !have.contains_key(&p.project) {
+                    have.insert(
+                        p.project.clone(),
+                        self.records.pages_domains(&p.project).await?,
+                    );
+                }
+            }
+            changes.extend(plan_pages(&want.pages, &have));
         }
         if want.dnssec {
             let (change, note) = plan_dnssec(&self.records.dnssec().await?);
