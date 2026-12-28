@@ -150,5 +150,5 @@ build workflow (acteble_api#39). Checked on the VPS 2026-11-30 (read only): `act
 
 ## Nothing project-specific in actserve (owner, 2026-12-25)
 
-actserve runs operations for any project; data that belongs to one project (zone names, secret names, repository paths) lives in that project and is passed in. Done for the DNS verbs (ADR-187). Left: `edge_cli.rs` defaults `ACTEBLE_EDGE_DIR` to `~/Source/Acteble/acteble_edge`, and the `edge-*`, `cdn-*` and `actif-deploy` verbs still assume Acteble's layout; to be listed and moved out, test first.
+actserve runs operations for any project; data that belongs to one project (zone names, secret names, repository paths) lives in that project and is passed in. Done for the DNS verbs (ADR-187). The rest follows ADR-190 (acteble_docs, 2026-12-27): each stack gets a `deploy.toml` in its own repository, one-stack verbs take it as `VERB SERVER FILE`, multi-stack verbs read `stacks.toml` in the state root. Slice 1 done: `tests/no_project_data_tests.rs` fails when a source names Acteble outside `ALLOWED` (23 files on 2026-12-27) and when an allowed file no longer does, so the list only shrinks. Next: slice 2 (edge), then cdn and geo, api, Actif/actedu/actindexer with the end of `Stack`, host names.
 
