@@ -1,4 +1,4 @@
-//! `actserve edge-status NAME` through the real binary: ssh and actesskey replaced by scripts.
+//! `actserve edge-status SERVER FILE` through the real binary: ssh and actesskey replaced by scripts.
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -12,13 +12,34 @@ fn stage(name: &str, ssh_body: &str, key_body: &str) -> (PathBuf, PathBuf, PathB
     let dir = std::env::temp_dir().join(format!("actserve-es-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("servers.txt"), "acteble|api.acteble|host-1\n").unwrap();
+    std::fs::write(dir.join("deploy.toml"), MANIFEST).unwrap();
     let (ssh, key) = (dir.join("ssh"), dir.join("actesskey"));
     script(&ssh, ssh_body);
     script(&key, key_body);
     (dir, ssh, key)
 }
 
+const MANIFEST: &str = r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+"#;
+
+/// `edge-status SERVER <the staged manifest>` when `args` is `["edge-status", SERVER]`.
 fn run(dir: &Path, ssh: &Path, key: &Path, args: &[&str]) -> Output {
+    let file = dir.join("deploy.toml");
+    let mut args = args.to_vec();
+    if args.len() == 2 && args[0] == "edge-status" && !args[1].starts_with('-') {
+        args.push(file.to_str().unwrap());
+    }
+    raw(dir, ssh, key, &args)
+}
+
+fn raw(dir: &Path, ssh: &Path, key: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_actserve"))
         .args(args)
         .env("ACTCONF_STATE_ROOT", dir)
@@ -34,7 +55,7 @@ echo "ARGS $*" >> "$0.log"
 case "$*" in *"cat >"*) cat >> "$0.log";; esac
 case "$*" in *"edge status"*) echo "edge: running"; exit ${RC:-0};; esac
 exit 0"#;
-const KEY: &str = r#"[ "$1 $2" = "get acteble-edge-prod" ] || exit 9
+const KEY: &str = r#"[ "$1 $2" = "get demo-edge-prod" ] || exit 9
 printf 'TOKEN=s3cr3t\n'"#;
 
 fn log(ssh: &Path) -> String {
@@ -49,10 +70,10 @@ fn edge_status_writes_the_env_runs_the_edge_and_removes_the_env() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "edge: running\n");
     let l = log(&ssh);
     let (w, s, r) = (
-        l.find("cat > '/dev/shm/acteble-edge.env'").unwrap(),
-        l.find("./edge status --runtime podman --env-file /dev/shm/acteble-edge.env")
+        l.find("cat > '/dev/shm/demo-edge.env'").unwrap(),
+        l.find("./edge status --runtime podman --env-file /dev/shm/demo-edge.env")
             .unwrap(),
-        l.find("rm -f '/dev/shm/acteble-edge.env'").unwrap(),
+        l.find("rm -f '/dev/shm/demo-edge.env'").unwrap(),
     );
     assert!(w < s && s < r, "{l}");
     assert!(
@@ -107,11 +128,22 @@ fn unknown_server_exits_2_and_usage_errors_exit_2() {
     );
     for args in [
         &["edge-status"][..],
-        &["edge-status", "a", "b"],
+        &["edge-status", "acteble"],
+        &["edge-status", "a", "b", "c"],
         &["edge-status", "-x"],
     ] {
-        let out = run(&dir, &ssh, &key, args);
+        let out = raw(&dir, &ssh, &key, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("usage: actserve edge-status"));
     }
+}
+
+#[test]
+fn a_missing_manifest_exits_1_naming_it_and_runs_nothing() {
+    let (dir, ssh, key) = stage("nomanifest", SSH, KEY);
+    std::fs::remove_file(dir.join("deploy.toml")).unwrap();
+    let out = run(&dir, &ssh, &key, &["edge-status", "acteble"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("deploy.toml"));
+    assert_eq!(log(&ssh), "");
 }
