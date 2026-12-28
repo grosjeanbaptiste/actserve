@@ -45,6 +45,41 @@ pub enum Change {
     EnableDnssec {
         from: String,
     },
+    /// Attach a custom domain to a Pages project of the zone's account.
+    AttachPages(PagesDomain),
+}
+
+/// A custom domain of a Pages project; its CNAME stays in the records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PagesDomain {
+    pub project: String,
+    /// Fully qualified, lowercase, no trailing dot.
+    pub domain: String,
+}
+
+impl PagesDomain {
+    /// `domain` is `@`, a label relative to `zone`, or a full name.
+    pub fn new(zone: &str, project: &str, domain: &str) -> Self {
+        Self {
+            project: project.trim().to_string(),
+            domain: qualify(zone, domain),
+        }
+    }
+}
+
+/// The domains of `want` that their project does not hold in `have`, in file order.
+pub fn plan_pages(want: &[PagesDomain], have: &BTreeMap<String, Vec<String>>) -> Vec<Change> {
+    want.iter()
+        .filter(|p| {
+            !have.get(&p.project).is_some_and(|domains| {
+                domains
+                    .iter()
+                    .any(|d| d.trim_end_matches('.').eq_ignore_ascii_case(&p.domain))
+            })
+        })
+        .cloned()
+        .map(Change::AttachPages)
+        .collect()
 }
 
 /// What the provider says of the zone and of its DNSSEC.
@@ -83,6 +118,7 @@ pub struct DesiredZone {
     pub settings: BTreeMap<String, String>,
     /// DNSSEC wanted on; off is never asked of the provider.
     pub dnssec: bool,
+    pub pages: Vec<PagesDomain>,
 }
 
 /// A JSON string shows bare, any other value as JSON.
@@ -197,6 +233,7 @@ impl Change {
                 format!("~ SETTING {key} {} -> {}", show(from), show(to))
             }
             Self::EnableDnssec { from } => format!("+ DNSSEC enable (now {from})"),
+            Self::AttachPages(p) => format!("+ PAGES {} -> {}", p.domain, p.project),
         }
     }
 }
@@ -476,6 +513,43 @@ mod tests {
             .line(),
             "+ DNSSEC enable (now disabled)"
         );
+    }
+
+    fn page(project: &str, domain: &str) -> PagesDomain {
+        PagesDomain::new(Z, project, domain)
+    }
+
+    #[test]
+    fn a_pages_domain_is_qualified_like_a_record_name() {
+        assert_eq!(page("site", "www").domain, "www.example.org");
+        assert_eq!(page("site", "@").domain, "example.org");
+        assert_eq!(page("site", "Docs.Example.Org.").domain, "docs.example.org");
+    }
+
+    #[test]
+    fn only_pages_domains_not_attached_to_their_project_are_attached() {
+        let want = vec![page("site", "www"), page("site", "@"), page("docs", "docs")];
+        let have: BTreeMap<String, Vec<String>> = [
+            (
+                "site".to_string(),
+                vec!["example.org".to_string(), "other.example.net".to_string()],
+            ),
+            ("docs".to_string(), vec![]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            plan_pages(&want, &have),
+            vec![
+                Change::AttachPages(page("site", "www")),
+                Change::AttachPages(page("docs", "docs")),
+            ]
+        );
+        assert_eq!(
+            Change::AttachPages(page("site", "www")).line(),
+            "+ PAGES www.example.org -> site"
+        );
+        assert!(!Change::AttachPages(page("site", "www")).is_delete());
     }
 
     #[test]

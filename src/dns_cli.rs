@@ -13,7 +13,7 @@ use crate::adapters::outbound::system::actesskey_secret_store::ActesskeySecretSt
 use crate::application::dns_zone_service::{DnsRun, DnsZoneService};
 use crate::deploy_cli::CliResult;
 use crate::domain::{
-    dns_zone::{DesiredZone, ZoneRecord},
+    dns_zone::{DesiredZone, PagesDomain, ZoneRecord},
     errors::DomainError,
 };
 use crate::fleet_cli::program;
@@ -36,6 +36,16 @@ struct ZoneFile {
     /// Provider setting id to value.
     #[serde(default)]
     settings: std::collections::BTreeMap<String, toml::Value>,
+    /// Custom domains of the account's Pages projects.
+    #[serde(default)]
+    pages: Vec<PagesLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesLine {
+    project: String,
+    domain: String,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +106,11 @@ fn read_zone(path: &str) -> Result<(ZoneFile, DesiredZone), String> {
         records,
         settings,
         dnssec: file.dnssec == Some(true),
+        pages: file
+            .pages
+            .iter()
+            .map(|p| PagesDomain::new(&file.zone, &p.project, &p.domain))
+            .collect(),
     };
     Ok((file, desired))
 }
