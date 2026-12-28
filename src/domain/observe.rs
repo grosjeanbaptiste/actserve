@@ -1,6 +1,6 @@
 //! What a stack's containers are doing: the commands `ps` and `logs` run on the server
 //! (rootless Podman, Quadlet units in the user session).
-use crate::domain::errors::DomainError;
+use crate::domain::{errors::DomainError, stack_manifest::StackManifest};
 
 /// A stack on a server: core Quadlet stacks (`acteble_<stack>-<service>`) and
 /// application stacks (`actif-api.service`, `actedu.service`, `actindexer.service`).
@@ -33,7 +33,7 @@ impl Stack {
         match self {
             Self::Api => "/opt/acteble/api",
             Self::Cdn => "/opt/acteble/cdn",
-            Self::Edge => EDGE_DIR,
+            Self::Edge => "/opt/acteble/edge",
             Self::Actif => "/opt/acteble/actif",
             Self::Actedu => "/opt/acteble/actedu",
             Self::Actindexer => "/opt/acteble/actindexer",
@@ -130,11 +130,10 @@ pub fn logs_command(stack: Stack, service: &str) -> Result<String, DomainError> 
     Ok(format!("journalctl --user -u {unit}.service -f -n 100"))
 }
 
-pub const EDGE_DIR: &str = "/opt/acteble/edge";
-pub const EDGE_SECRET: &str = "acteble-edge-prod";
-pub const EDGE_ENV_PATH: &str = "/dev/shm/acteble-edge.env";
-
-/// What the edge says about itself, read with its env file.
-pub fn edge_status_command() -> String {
-    format!("cd '{EDGE_DIR}' && ./edge status --runtime podman --env-file {EDGE_ENV_PATH}")
+/// What the edge says about itself, read with its env file; both come from its manifest.
+pub fn edge_status_command(m: &StackManifest) -> String {
+    format!(
+        "cd '{}' && ./edge status --runtime podman --env-file {}",
+        m.remote_dir, m.env_path
+    )
 }

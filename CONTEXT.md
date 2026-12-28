@@ -5,7 +5,8 @@
 - `domain/stack_manifest.rs` : `StackManifest::load|parse` lit `deploy.toml` (`name`, `remote_dir`, `files`, `units`, `image`, `secret`, `env_path`) ; clé inconnue ou absente refusée en nommant le fichier ; `files` rendus absolus contre le dossier du manifeste.
 - `actserve edge-deploy SERVER FILE [--dry-run]` : plus de `$ACTEBLE_EDGE_DIR` ni de valeur Acteble dans `edge_cli.rs`, `domain/edge_deploy.rs`, `application/edge_deploy_service.rs` (retirés d'`ALLOWED`, 20 restants). Manifeste illisible ou fichier manquant : sortie 1, rien ne tourne.
 - Bootstrap (`ServiceStackDeploy`) : lit le manifeste à chaque démarrage edge ; `stack_wiring.rs` le cherche dans `$ACTEBLE_EDGE_DIR/deploy.toml` jusqu'à `stacks.toml` (tranche 5).
-- Reste de la tranche 2 : `edge-status`, audit, sauvegarde des certificats, contrôles réseau et Caddy.
+- 2b-1 : `actserve edge-status SERVER FILE` lit dossier, secret et chemin tmpfs dans le manifeste (validés par `with_remote_env`) ; constantes `EDGE_*` retirées d'`observe.rs` (qui reste dans `ALLOWED` pour `Stack`, tranche 5). Manifeste illisible : sortie 1, rien ne tourne.
+- Reste de la tranche 2 : audit, sauvegarde des certificats, contrôles réseau et Caddy.
 
 ## Zone DNS en données : `dns-preview`, `dns-push` — 2026-12-25 (ADR-187, remplace ADR-185)
 

@@ -61,8 +61,8 @@ fn each_stack_has_its_directory_and_default_service() {
 }
 
 #[test]
-fn the_edge_dir_is_the_one_edge_status_already_uses() {
-    assert_eq!(Stack::Edge.dir(), actserve::domain::observe::EDGE_DIR);
+fn the_edge_dir_is_the_one_of_the_edge_manifest() {
+    assert_eq!(Stack::Edge.dir(), "/opt/acteble/edge");
 }
 
 #[test]

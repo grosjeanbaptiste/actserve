@@ -106,12 +106,12 @@ pub async fn run_logs(args: &[String]) -> CliResult {
     finish(name, run)
 }
 
-const EDGE_STATUS_USAGE: &str = "usage: actserve edge-status NAME";
+const EDGE_STATUS_USAGE: &str = "usage: actserve edge-status SERVER FILE";
 
-/// What the edge of a server says about itself; its secret comes from actesskey
-/// (`$ACTSERVE_ACTESSKEY`, default `actesskey`).
+/// What the edge of a server says about itself. FILE is the edge's manifest (ADR-190);
+/// its secret comes from actesskey (`$ACTSERVE_ACTESSKEY`, default `actesskey`).
 pub async fn run_edge_status(args: &[String]) -> CliResult {
-    let [name] = args else {
+    let [name, file] = args else {
         eprintln!("{EDGE_STATUS_USAGE}");
         return Ok(ExitCode::from(2));
     };
@@ -127,5 +127,9 @@ pub async fn run_edge_status(args: &[String]) -> CliResult {
         Arc::new(SshRemoteShell::new(ssh)),
         Arc::new(ActesskeySecretStore::new(key)),
     );
-    finish(name, service.status(name).await)
+    let run = match crate::domain::stack_manifest::StackManifest::load(std::path::Path::new(file)) {
+        Ok(manifest) => service.status(name, &manifest).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }

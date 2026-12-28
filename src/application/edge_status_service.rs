@@ -5,9 +5,8 @@ use crate::application::{
     remote_env::with_remote_env,
 };
 use crate::domain::{
-    errors::DomainError,
-    fleet::HostStatus,
-    observe::{EDGE_ENV_PATH, EDGE_SECRET, edge_status_command},
+    errors::DomainError, fleet::HostStatus, observe::edge_status_command,
+    stack_manifest::StackManifest,
 };
 use crate::ports::outbound::{
     hostname_probe::HostnameProbePort, remote_shell::RemoteShellPort,
@@ -15,7 +14,7 @@ use crate::ports::outbound::{
 };
 
 /// What the edge of a server says about itself. The edge reads its config from
-/// an env file, so the secret is put on the server's tmpfs for the call only.
+/// an env file, so the manifest's secret is put on the server's tmpfs for the call only.
 pub struct EdgeStatusService {
     inventory: Arc<dyn ServerInventoryPort>,
     probe: Arc<dyn HostnameProbePort>,
@@ -39,7 +38,11 @@ impl EdgeStatusService {
     }
 
     /// Refuses a host that is not the expected one before the secret is read.
-    pub async fn status(&self, name: &str) -> Result<ObserveRun, DomainError> {
+    pub async fn status(
+        &self,
+        name: &str,
+        manifest: &StackManifest,
+    ) -> Result<ObserveRun, DomainError> {
         let host = find_host(&*self.inventory, name).await?;
         let status = probe_status(&*self.probe, &host).await;
         if status != HostStatus::Ok {
@@ -49,9 +52,9 @@ impl EdgeStatusService {
             &*self.shell,
             &*self.secrets,
             host.ssh_target(),
-            EDGE_SECRET,
-            EDGE_ENV_PATH,
-            &edge_status_command(),
+            &manifest.secret,
+            &manifest.env_path,
+            &edge_status_command(manifest),
         )
         .await?;
         Ok(ObserveRun::Output(out))

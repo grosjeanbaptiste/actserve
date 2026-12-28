@@ -1,5 +1,5 @@
 //! A secret value never prints; names and tmpfs paths are checked before they reach a shell.
-use actserve::domain::observe::{EDGE_ENV_PATH, EDGE_SECRET, edge_status_command};
+use actserve::domain::observe::edge_status_command;
 use actserve::domain::secret::{SecretValue, valid_secret_name, valid_tmpfs_path};
 
 #[test]
@@ -41,11 +41,22 @@ fn a_tmpfs_path_is_a_plain_file_under_dev_shm() {
 }
 
 #[test]
-fn edge_status_reads_the_edge_with_its_env_file() {
-    assert_eq!(EDGE_SECRET, "acteble-edge-prod");
-    assert_eq!(EDGE_ENV_PATH, "/dev/shm/acteble-edge.env");
+fn edge_status_reads_the_edge_with_its_env_file_both_from_the_manifest() {
+    let m = actserve::domain::stack_manifest::StackManifest::parse(
+        r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+"#,
+        std::path::Path::new("/src/demo/deploy.toml"),
+    )
+    .unwrap();
     assert_eq!(
-        edge_status_command(),
-        "cd '/opt/acteble/edge' && ./edge status --runtime podman --env-file /dev/shm/acteble-edge.env"
+        edge_status_command(&m),
+        "cd '/srv/demo/edge' && ./edge status --runtime podman --env-file /dev/shm/demo-edge.env"
     );
 }
