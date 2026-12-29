@@ -100,7 +100,7 @@ fn deployer(
 ) -> (ServiceStackDeploy, Arc<Log>) {
     let log = Arc::new(Log::default());
     let (edge, cdn) = services_with(log.clone(), shell, missing, locked);
-    let d = ServiceStackDeploy::new(edge, cdn, &edge_manifest(), Path::new("/src/cdn"));
+    let d = ServiceStackDeploy::new(edge, cdn, &edge_manifest(), &cdn_manifest());
     (d, log)
 }
 
@@ -131,12 +131,40 @@ fn services_with(
     (edge, cdn)
 }
 
+/// Tests run in parallel and share the file: a reader never sees it half written.
+fn write_atomically(path: &Path, text: &str) {
+    let tmp = path.with_extension(format!("{:?}.tmp", std::thread::current().id()));
+    std::fs::write(&tmp, text).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
+/// The cdn manifest, on disk next to the edge's: the bootstrap reads it at start.
+fn cdn_manifest() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("actserve-stackdeploy-cdn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("deploy.toml");
+    write_atomically(
+        &path,
+        r#"
+name = "cdn"
+remote_dir = "/srv/demo/cdn"
+files = ["quadlet", "deploy"]
+units = "quadlet"
+image = "registry.example/demo_geo:1"
+secret = "demo-cdn-prod"
+env_path = "/dev/shm/demo-cdn.env"
+start = "deploy/start.sh"
+"#,
+    );
+    path
+}
+
 /// The edge manifest, on disk: the bootstrap reads it at start.
 fn edge_manifest() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("actserve-stackdeploy-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("deploy.toml");
-    std::fs::write(
+    write_atomically(
         &path,
         r#"
 name = "edge"
@@ -147,8 +175,7 @@ image = "registry.example/demo_edge:1"
 secret = "demo-edge-prod"
 env_path = "/dev/shm/demo-edge.env"
 "#,
-    )
-    .unwrap();
+    );
     path
 }
 
@@ -163,7 +190,7 @@ async fn the_edge_is_started_by_the_edge_deploy() {
         "{l:?}"
     );
     assert!(l.iter().any(|c| c.contains("./edge up")));
-    assert!(!l.iter().any(|c| c.contains("/src/cdn")));
+    assert!(!l.iter().any(|c| c.contains("/srv/demo/cdn")));
 }
 
 #[tokio::test]
@@ -171,10 +198,14 @@ async fn the_cdn_is_started_by_the_cdn_deploy() {
     let (d, log) = deployer(vec![], vec![], false);
     assert_eq!(d.start("ta", "cdn").await.unwrap(), DeployOutcome::Started);
     let l = log.all();
+    let quadlet = cdn_manifest().with_file_name("quadlet");
+    assert!(
+        l.iter().any(|c| c.contains(quadlet.to_str().unwrap())),
+        "{l:?}"
+    );
     assert!(
         l.iter()
-            .any(|c| c.contains("/src/cdn/quadlet/acteble_cdn-minio.kube")),
-        "{l:?}"
+            .any(|c| c.contains("sh '/srv/demo/cdn/deploy/start.sh'"))
     );
     assert!(!l.iter().any(|c| c.contains("/srv/demo/edge")));
 }
@@ -201,10 +232,11 @@ async fn a_locked_secret_is_reported_as_unavailable() {
 }
 
 #[tokio::test]
-async fn a_missing_local_file_is_reported_as_unavailable_with_the_variable_to_set() {
-    let (d, log) = deployer(vec![], vec!["/src/cdn/Containerfile".into()], false);
+async fn a_missing_local_file_is_reported_as_unavailable_naming_the_manifest() {
+    let quadlet = cdn_manifest().with_file_name("quadlet");
+    let (d, log) = deployer(vec![], vec![quadlet], false);
     match d.start("ta", "cdn").await.unwrap() {
-        DeployOutcome::Unavailable(m) => assert!(m.contains("ACTEBLE_CDN_DIR"), "{m}"),
+        DeployOutcome::Unavailable(m) => assert!(m.contains("deploy.toml"), "{m}"),
         DeployOutcome::Started => panic!("started without its files"),
     }
     assert!(log.all().is_empty());
@@ -218,10 +250,14 @@ async fn a_missing_edge_manifest_is_reported_as_unavailable_naming_it() {
         edge,
         cdn,
         Path::new("/nowhere/deploy.toml"),
-        Path::new("/src/cdn"),
+        Path::new("/nowhere/cdn.toml"),
     );
     match d.start("ta", "edge").await.unwrap() {
         DeployOutcome::Unavailable(m) => assert!(m.contains("/nowhere/deploy.toml"), "{m}"),
+        DeployOutcome::Started => panic!("started without its manifest"),
+    }
+    match d.start("ta", "cdn").await.unwrap() {
+        DeployOutcome::Unavailable(m) => assert!(m.contains("/nowhere/cdn.toml"), "{m}"),
         DeployOutcome::Started => panic!("started without its manifest"),
     }
     assert!(log.all().is_empty());

@@ -26,6 +26,9 @@ pub struct StackManifest {
     pub network: Option<String>,
     /// Where backups go, relative to `$HOME`.
     pub backup_dir: Option<String>,
+    /// The script run on the server once the files and units are in place, relative to
+    /// `remote_dir` (the cdn: its secret, its restart).
+    pub start: Option<String>,
     /// The manifest file itself, named in every error.
     pub source: PathBuf,
 }
@@ -43,6 +46,7 @@ struct Raw {
     service: Option<String>,
     network: Option<String>,
     backup_dir: Option<String>,
+    start: Option<String>,
 }
 
 /// A unit or network name goes into shell commands: `[A-Za-z0-9_.-]`, never a leading `-`.
@@ -62,6 +66,14 @@ fn valid_backup_dir(dir: &str) -> bool {
         && path
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// Inside `remote_dir` and quotable as is: a relative path of `[A-Za-z0-9_.-/]`.
+fn valid_start(path: &str) -> bool {
+    valid_backup_dir(path)
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
 }
 
 impl StackManifest {
@@ -93,6 +105,11 @@ impl StackManifest {
                 "invalid backup_dir {d:?}: relative to $HOME, no `..`"
             ));
         }
+        if let Some(s) = raw.start.as_deref().filter(|s| !valid_start(s)) {
+            return bad(format!(
+                "invalid start {s:?}: relative to remote_dir, no `..`, no quote or space"
+            ));
+        }
         let base = source.parent().unwrap_or(Path::new("."));
         Ok(Self {
             name: raw.name,
@@ -105,6 +122,7 @@ impl StackManifest {
             service: raw.service,
             network: raw.network,
             backup_dir: raw.backup_dir,
+            start: raw.start,
             source: source.to_path_buf(),
         })
     }

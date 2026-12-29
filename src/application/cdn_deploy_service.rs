@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::application::{
@@ -8,17 +7,14 @@ use crate::application::{
     remote_env::with_remote_env_value,
 };
 use crate::domain::{
-    cdn::{
-        CDN_ENV_PATH, CDN_HEALTH_SCRIPTS, CDN_SECRET, CDN_UNIT_DIR, CDN_UNIT_FILES, geo_script,
-        network_command, prepare_command, start_script,
-    },
+    cdn::{prepare_command, start_command, units_command},
     deploy::GHCR_SECRET,
     errors::DomainError,
     fleet::HostStatus,
     harden::{ItemOutcome, ItemReport},
-    observe::Stack,
     podman::ghcr_wrapped,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use crate::ports::outbound::{
     hostname_probe::HostnameProbePort,
@@ -30,8 +26,8 @@ use crate::ports::outbound::{
 
 const STEP: &str = "cdn-deploy";
 
-/// Deploys the CDN stack: Quadlet units by copy, shared network, image pull, Podman secrets and
-/// units restart from the secret store's env on the server's tmpfs, then the geo prefix opened.
+/// Deploys the CDN stack of a manifest: its files copied, its units given to Quadlet, then its
+/// `start` script run with the secret store's env on the server's tmpfs and the ghcr login done.
 /// Same contract as `DeployService`.
 pub struct CdnDeployService {
     inventory: Arc<dyn ServerInventoryPort>,
@@ -69,7 +65,7 @@ impl CdnDeployService {
     pub async fn deploy(
         &self,
         name: &str,
-        cdn_dir: &Path,
+        manifest: &StackManifest,
         dry_run: bool,
     ) -> Result<HardenRun, DomainError> {
         let host = find_host(&*self.inventory, name).await?;
@@ -78,7 +74,7 @@ impl CdnDeployService {
             return Ok(HardenRun::Refused(status));
         }
         let items = self
-            .deploy_verified(host.ssh_target(), cdn_dir, dry_run)
+            .deploy_verified(host.ssh_target(), manifest, dry_run)
             .await?;
         Ok(HardenRun::Done(items))
     }
@@ -88,83 +84,66 @@ impl CdnDeployService {
     pub async fn deploy_verified(
         &self,
         target: &str,
-        cdn_dir: &Path,
+        m: &StackManifest,
         dry_run: bool,
     ) -> Result<Vec<ItemReport>, DomainError> {
-        let units: Vec<PathBuf> = CDN_UNIT_FILES.iter().map(|f| cdn_dir.join(f)).collect();
-        let scripts: Vec<PathBuf> = CDN_HEALTH_SCRIPTS.iter().map(|f| cdn_dir.join(f)).collect();
-        let wanted: Vec<PathBuf> = units.iter().chain(scripts.iter()).cloned().collect();
-        if let Some(file) = self.copy.missing(&wanted).await.first() {
+        let start = start_command(m)?;
+        let missing = self.copy.missing(&m.files).await;
+        if !missing.is_empty() {
+            let list: Vec<_> = missing.iter().map(|p| p.display().to_string()).collect();
             return Err(DomainError::ValidationError(format!(
-                "cdn-deploy: {} not found (set ACTEBLE_CDN_DIR)",
-                file.display()
+                "cdn-deploy: not found (listed in {}): {}",
+                m.source.display(),
+                list.join(", ")
             )));
         }
         let mut items = Vec::new();
         if dry_run {
-            for item in ["prepare", "copy", "network", "start", "geo"] {
+            for item in ["prepare", "copy", "units", "start"] {
                 push(&mut items, STEP, item, ItemOutcome::WouldApply);
             }
             return Ok(items);
         }
-        self.run(&mut items, target, &units, &scripts).await;
+        self.run(&mut items, target, m, &start).await;
         Ok(items)
     }
 
     /// Both secrets are read before the server is touched; stops at the first failure.
-    async fn run(
-        &self,
-        items: &mut Vec<ItemReport>,
-        target: &str,
-        units: &[PathBuf],
-        scripts: &[PathBuf],
-    ) {
-        let (ghcr, env) = match self.read_secrets().await {
+    async fn run(&self, items: &mut Vec<ItemReport>, target: &str, m: &StackManifest, start: &str) {
+        let (ghcr, env) = match self.read_secrets(&m.secret).await {
             Ok(both) => both,
             Err(e) => {
                 push(items, STEP, "secrets", ItemOutcome::Failed(describe(&e)));
                 return;
             }
         };
-        let prepared = self.shell.run(target, &prepare_command(), None).await;
+        let prepared = self.shell.run(target, &prepare_command(m), None).await;
         if !push(items, STEP, "prepare", outcome(prepared)) {
             return;
         }
-        let mut copied = self.copy.copy(target, units, CDN_UNIT_DIR).await;
-        if copied.as_ref().is_ok_and(|o| o.code == Some(0)) {
-            copied = self.copy.copy(target, scripts, Stack::Cdn.dir()).await;
-        }
+        let copied = self.copy.copy(target, &m.files, &m.remote_dir).await;
         if !push(items, STEP, "copy", outcome(copied)) {
             return;
         }
-        let network = self.shell.run(target, &network_command(), None).await;
-        if !push(items, STEP, "network", outcome(network)) {
+        let installed = self.shell.run(target, &units_command(m), None).await;
+        if !push(items, STEP, "units", outcome(installed)) {
             return;
         }
-        let start = ghcr_wrapped(&start_script());
-        let started = self
-            .with_env(target, &env, &start, Some(ghcr.expose()))
-            .await;
-        if !push(items, STEP, "start", outcome(started)) {
-            return;
-        }
-        let geo = self.with_env(target, &env, &geo_script(), None).await;
-        push(items, STEP, "geo", outcome(geo));
+        let started = with_remote_env_value(
+            &*self.shell,
+            target,
+            &env,
+            &m.env_path,
+            &ghcr_wrapped(start),
+            Some(ghcr.expose()),
+        )
+        .await;
+        push(items, STEP, "start", outcome(started));
     }
 
-    async fn read_secrets(&self) -> Result<(SecretValue, SecretValue), DomainError> {
+    async fn read_secrets(&self, secret: &str) -> Result<(SecretValue, SecretValue), DomainError> {
         let ghcr = self.secrets.get(GHCR_SECRET).await?;
-        let env = self.secrets.get(CDN_SECRET).await?;
+        let env = self.secrets.get(secret).await?;
         Ok((ghcr, env))
-    }
-
-    async fn with_env(
-        &self,
-        target: &str,
-        env: &SecretValue,
-        script: &str,
-        stdin: Option<&str>,
-    ) -> Result<RemoteOutput, DomainError> {
-        with_remote_env_value(&*self.shell, target, env, CDN_ENV_PATH, script, stdin).await
     }
 }

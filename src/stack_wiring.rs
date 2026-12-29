@@ -1,5 +1,5 @@
-//! The real `StackDeployPort` for the CLI: the edge deploy with the manifest of its
-//! directory (`$ACTEBLE_EDGE_DIR/deploy.toml`), the cdn deploy with `$ACTEBLE_CDN_DIR`.
+//! The real `StackDeployPort` for the CLI: the edge and cdn deploys with the manifests of their
+//! directories (`$ACTEBLE_EDGE_DIR/deploy.toml`, `$ACTEBLE_CDN_DIR/deploy.toml`).
 //! Until `stacks.toml` (ADR-190 slice 5) names the manifests, the directory stays a variable.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub(crate) fn stack_deploy(
         edge_cli::service()?,
         cdn_cli::service()?,
         edge_manifest,
-        &cdn_cli::cdn_dir()?,
+        &stack_dir("ACTEBLE_CDN_DIR", "acteble_cdn")?.join("deploy.toml"),
     )))
 }
 
@@ -26,7 +26,7 @@ pub(crate) fn read_manifest(path: &Path) -> Result<StackManifest, String> {
 }
 
 pub(crate) fn edge_manifest() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(edge_dir()?.join("deploy.toml"))
+    Ok(stack_dir("ACTEBLE_EDGE_DIR", "acteble_edge")?.join("deploy.toml"))
 }
 
 /// The audit command of the edge manifest, or why there is none (the bootstrap's audit).
@@ -35,10 +35,9 @@ pub(crate) fn edge_audit_command() -> Result<String, String> {
     read_manifest(&path).map(|m| crate::domain::edge_deploy::audit_command(&m))
 }
 
-fn edge_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(std::env::var("ACTEBLE_EDGE_DIR")
-        .map(PathBuf::from)
-        .or_else(|_| {
-            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_edge"))
-        })?)
+/// `$var`, else `~/Source/Acteble/<repo>`.
+fn stack_dir(var: &str, repo: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(std::env::var(var).map(PathBuf::from).or_else(|_| {
+        std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble").join(repo))
+    })?)
 }

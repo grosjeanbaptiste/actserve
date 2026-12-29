@@ -1,6 +1,6 @@
-//! `actserve cdn-deploy NAME [--dry-run]`. The Quadlet units come from `$ACTEBLE_CDN_DIR`
-//! (default `~/Source/Acteble/acteble_cdn`); scp is `$ACTSERVE_SCP`, secrets `$ACTSERVE_ACTESSKEY`.
-use std::path::PathBuf;
+//! `actserve cdn-deploy SERVER FILE [--dry-run]`. FILE is the cdn stack's manifest,
+//! `deploy.toml` (ADR-190); scp is `$ACTSERVE_SCP`, secrets `$ACTSERVE_ACTESSKEY`.
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -10,9 +10,10 @@ use crate::adapters::outbound::system::{
 };
 use crate::application::cdn_deploy_service::CdnDeployService;
 use crate::deploy_cli::{CliResult, finish, split_flag};
+use crate::domain::stack_manifest::StackManifest;
 use crate::fleet_cli::inventory_and_ssh;
 
-const USAGE: &str = "usage: actserve cdn-deploy NAME [--dry-run]";
+const USAGE: &str = "usage: actserve cdn-deploy SERVER FILE [--dry-run]";
 
 pub(crate) fn service() -> Result<CdnDeployService, Box<dyn std::error::Error>> {
     let (inventory, ssh) = inventory_and_ssh()?;
@@ -27,22 +28,18 @@ pub(crate) fn service() -> Result<CdnDeployService, Box<dyn std::error::Error>> 
     ))
 }
 
-pub(crate) fn cdn_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(std::env::var("ACTEBLE_CDN_DIR")
-        .map(PathBuf::from)
-        .or_else(|_| {
-            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_cdn"))
-        })?)
-}
-
 pub async fn run_cdn_deploy(args: &[String]) -> CliResult {
     let parsed = split_flag(args).and_then(|(rest, dry)| match rest.as_slice() {
-        [name] => Some((*name, dry)),
+        [name, file] => Some((*name, *file, dry)),
         _ => None,
     });
-    let Some((name, dry_run)) = parsed else {
+    let Some((name, file, dry_run)) = parsed else {
         eprintln!("{USAGE}");
         return Ok(ExitCode::from(2));
     };
-    finish(name, service()?.deploy(name, &cdn_dir()?, dry_run).await)
+    let run = match StackManifest::load(Path::new(file)) {
+        Ok(manifest) => service()?.deploy(name, &manifest, dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }
