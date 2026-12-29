@@ -43,7 +43,12 @@ async fn the_hostname_probe_waits_for_a_busy_script() {
 #[tokio::test]
 async fn the_edge_audit_waits_for_a_busy_script() {
     let ssh = busy_ssh("audit");
-    assert!(SshEdgeAudit::new(ssh).audit("t").await.is_ok());
+    assert!(
+        SshEdgeAudit::new(ssh, Ok("edge audit".into()))
+            .audit("t")
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

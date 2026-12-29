@@ -7,7 +7,8 @@
 - Bootstrap (`ServiceStackDeploy`) : lit le manifeste à chaque démarrage edge ; `stack_wiring.rs` le cherche dans `$ACTEBLE_EDGE_DIR/deploy.toml` jusqu'à `stacks.toml` (tranche 5).
 - 2b-1 : `actserve edge-status SERVER FILE` lit dossier, secret et chemin tmpfs dans le manifeste (validés par `with_remote_env`) ; constantes `EDGE_*` retirées d'`observe.rs` (qui reste dans `ALLOWED` pour `Stack`, tranche 5). Manifeste illisible : sortie 1, rien ne tourne.
 - 2b-2 : clés facultatives `service`, `network`, `backup_dir` (noms vérifiés `[A-Za-z0-9_.-]`, sans `-` en tête ; `backup_dir` relatif sans `..`). `actserve edge-backup SERVER FILE [DIR]` : conteneur `systemd-<service>`, archive `<name>-certs-<stamp>.tar.gz` (avant : `acteble-edge-certs-…`), DIR par défaut `$HOME/<backup_dir>`. Sans `service` ou sans DIR ni `backup_dir` : sortie 1. Rouge vu (compilation) avant le code. `ALLOWED` : 18.
-- Reste de la tranche 2 : audit, contrôles réseau et Caddy.
+- 2b-3a (2026-12-29) : `actserve audit|edge-audit SERVER FILE` (manifeste illisible : sortie 2) ; `SshEdgeAudit::new(ssh, Result<commande, raison>)`, une raison donne un audit illisible sans lancer ssh ; le bootstrap prend la commande de `$ACTEBLE_EDGE_DIR/deploy.toml`. Rouge vu (compilation) avant le code. `ALLOWED` : 16.
+- Reste de la tranche 2 : contrôles réseau et Caddy (`edge`, bootstrap).
 
 ## Zone DNS en données : `dns-preview`, `dns-push` — 2026-12-25 (ADR-187, remplace ADR-185)
 

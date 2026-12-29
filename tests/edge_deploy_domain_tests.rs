@@ -1,7 +1,9 @@
 //! The edge deploy: the commands run on the server (Podman, Quadlet), all read from the manifest.
 use std::path::Path;
 
-use actserve::domain::edge_deploy::{binary_script, prepare_command, start_command, units_command};
+use actserve::domain::edge_deploy::{
+    audit_command, binary_script, prepare_command, start_command, units_command,
+};
 use actserve::domain::stack_manifest::StackManifest;
 
 fn manifest() -> StackManifest {
@@ -63,4 +65,12 @@ fn no_command_names_docker() {
     ] {
         assert!(!c.contains("docker") && !c.contains("compose"), "{c}");
     }
+}
+
+#[test]
+fn the_audit_runs_the_edge_binary_with_sudo_in_its_directory() {
+    assert_eq!(
+        audit_command(&manifest()),
+        "cd '/srv/demo/edge' && sudo -n ./edge audit --runtime podman"
+    );
 }
