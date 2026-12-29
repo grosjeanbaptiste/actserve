@@ -1,10 +1,19 @@
 //! The edge and the stacks of a server (steps 4 and 5 of the bootstrap).
 use crate::domain::errors::DomainError;
 
-pub const NETWORK_CHECK: &str = "podman network exists acteble_edge";
-/// The network is a Quadlet unit of the edge: starting it creates the network.
-pub const NETWORK_APPLY: &str = "systemctl --user start acteble_edge-network.service";
-pub const CADDY_CHECK: &str = "systemctl --user is-active --quiet acteble_edge-caddy.service";
+/// The names come from a manifest, which checks them (`[A-Za-z0-9_.-]`).
+pub fn network_check(network: &str) -> String {
+    format!("podman network exists {network}")
+}
+
+/// A network declared as a Quadlet `.network` unit: starting it creates the network.
+pub fn network_apply(network: &str) -> String {
+    format!("systemctl --user start {network}-network.service")
+}
+
+pub fn unit_active(service: &str) -> String {
+    format!("systemctl --user is-active --quiet {service}.service")
+}
 
 /// A stack this code knows: what `stacks.txt` may name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

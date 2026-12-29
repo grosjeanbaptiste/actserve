@@ -19,8 +19,9 @@ use crate::application::{
     runtime_service::RuntimeService,
     stacks_service::StacksService,
 };
+use crate::deploy_cli::split_flag;
 use crate::domain::errors::DomainError;
-use crate::stack_wiring::stack_deploy;
+use crate::stack_wiring::{edge_manifest, read_manifest, stack_deploy};
 
 type CliResult = Result<ExitCode, Box<dyn std::error::Error>>;
 
@@ -98,7 +99,7 @@ pub async fn run_audit(verb: &str, args: &[String]) -> CliResult {
 }
 
 const HARDEN_USAGE: &str = "usage: actserve harden NAME [--dry-run]";
-const EDGE_USAGE: &str = "usage: actserve edge NAME [--dry-run]";
+const EDGE_USAGE: &str = "usage: actserve edge SERVER FILE [--dry-run]";
 const STACKS_USAGE: &str = "usage: actserve stacks NAME [--dry-run]";
 const RUNTIME_USAGE: &str = "usage: actserve runtime NAME [--dry-run]";
 
@@ -165,29 +166,38 @@ pub async fn run_runtime(args: &[String]) -> CliResult {
     finish(name, service.run(name, dry_run).await)
 }
 
+/// `edge` is the edge manifest's path: its network and Caddy unit, and its deploy.
 fn stacks_service(
     ssh: PathBuf,
     inventory: Arc<FileServerInventory>,
+    edge: &Path,
 ) -> Result<StacksService, Box<dyn std::error::Error>> {
     Ok(StacksService::new(
         inventory,
         Arc::new(SshHostnameProbe::new(ssh.clone())),
         Arc::new(FileDeclaredData::new(state_root()?)),
         Arc::new(SshRemoteShell::new(ssh)),
-        stack_deploy()?,
+        stack_deploy(edge)?,
+        read_manifest(edge),
     ))
 }
 
-/// The edge of one server (`actserve edge NAME [--dry-run]`).
+/// The edge of one server (`actserve edge SERVER FILE [--dry-run]`), FILE its manifest.
 pub async fn run_edge(args: &[String]) -> CliResult {
-    let Some((name, dry_run)) = name_and_flag(args) else {
+    let parsed = split_flag(args).and_then(|(rest, dry)| match rest.as_slice() {
+        [name, file] => Some((*name, *file, dry)),
+        _ => None,
+    });
+    let Some((name, file, dry_run)) = parsed else {
         eprintln!("{EDGE_USAGE}");
         return Ok(ExitCode::from(2));
     };
     let (inventory, ssh) = inventory_and_ssh()?;
     finish(
         name,
-        stacks_service(ssh, inventory)?.edge(name, dry_run).await,
+        stacks_service(ssh, inventory, Path::new(file))?
+            .edge(name, dry_run)
+            .await,
     )
 }
 
@@ -200,7 +210,9 @@ pub async fn run_stacks(args: &[String]) -> CliResult {
     let (inventory, ssh) = inventory_and_ssh()?;
     finish(
         name,
-        stacks_service(ssh, inventory)?.stacks(name, dry_run).await,
+        stacks_service(ssh, inventory, &edge_manifest()?)?
+            .stacks(name, dry_run)
+            .await,
     )
 }
 
@@ -236,7 +248,8 @@ pub async fn run_bootstrap(verb: &str, args: &[String]) -> CliResult {
             probe.clone(),
             data,
             shell,
-            stack_deploy()?,
+            stack_deploy(&edge_manifest()?)?,
+            read_manifest(&edge_manifest()?),
         )),
         Arc::new(FleetAuditService::new(
             inventory,
