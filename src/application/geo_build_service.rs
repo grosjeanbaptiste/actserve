@@ -10,13 +10,11 @@ use crate::domain::{
     deploy::GHCR_SECRET,
     errors::DomainError,
     fleet::HostStatus,
-    geo_build::{
-        CDN_ENV_PATH, CDN_SECRET, GeoStage, SIGNING_KEY, build_script, env_has_value,
-        follow_command,
-    },
+    geo_build::{GeoStage, SIGNING_KEY, build_command, env_has_value, follow_command},
     harden::{ItemOutcome, ItemReport},
     podman::ghcr_wrapped,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use crate::ports::outbound::{
     hostname_probe::HostnameProbePort, remote_shell::RemoteShellPort,
@@ -58,9 +56,13 @@ impl GeoBuildService {
     pub async fn build(
         &self,
         name: &str,
+        m: &StackManifest,
         stage: GeoStage,
         dry_run: bool,
     ) -> Result<HardenRun, DomainError> {
+        // A manifest without a build script is refused before anything is looked at.
+        let start = build_command(m, stage)?;
+        let follow = follow_command(m)?;
         let host = find_host(&*self.inventory, name).await?;
         let status = probe_status(&*self.probe, &host).await;
         if status != HostStatus::Ok {
@@ -72,25 +74,33 @@ impl GeoBuildService {
                 push(&mut items, STEP, item, ItemOutcome::WouldApply);
             }
         } else {
-            self.run(&mut items, host.ssh_target(), stage).await;
+            self.run(&mut items, host.ssh_target(), m, &start, &follow)
+                .await;
         }
         Ok(HardenRun::Done(items))
     }
 
-    async fn run(&self, items: &mut Vec<ItemReport>, target: &str, stage: GeoStage) {
-        let (ghcr, env) = match self.read_secrets().await {
+    async fn run(
+        &self,
+        items: &mut Vec<ItemReport>,
+        target: &str,
+        m: &StackManifest,
+        start: &str,
+        follow: &str,
+    ) {
+        let (ghcr, env) = match self.read_secrets(&m.secret).await {
             Ok(both) => both,
             Err(e) => {
                 push(items, STEP, "secrets", ItemOutcome::Failed(describe(&e)));
                 return;
             }
         };
-        let script = ghcr_wrapped(&build_script(stage));
+        let script = ghcr_wrapped(start);
         let started = with_remote_env_value(
             &*self.shell,
             target,
             &env,
-            CDN_ENV_PATH,
+            &m.env_path,
             &script,
             Some(ghcr.expose()),
         )
@@ -103,7 +113,7 @@ impl GeoBuildService {
         if !push(items, STEP, "start", outcome) {
             return;
         }
-        let followed = match self.terminal.attach(target, &follow_command()).await {
+        let followed = match self.terminal.attach(target, follow).await {
             Ok(Some(0)) => ItemOutcome::Applied,
             Ok(Some(code)) => ItemOutcome::Failed(format!("exit {code}")),
             Ok(None) => ItemOutcome::Failed("ended by a signal".to_string()),
@@ -113,12 +123,12 @@ impl GeoBuildService {
     }
 
     /// Both secrets, and the signing key inside the env, before the server is touched.
-    async fn read_secrets(&self) -> Result<(SecretValue, SecretValue), DomainError> {
+    async fn read_secrets(&self, secret: &str) -> Result<(SecretValue, SecretValue), DomainError> {
         let ghcr = self.secrets.get(GHCR_SECRET).await?;
-        let env = self.secrets.get(CDN_SECRET).await?;
+        let env = self.secrets.get(secret).await?;
         if !env_has_value(env.expose(), SIGNING_KEY) {
             return Err(DomainError::ValidationError(format!(
-                "{SIGNING_KEY} missing from {CDN_SECRET}: refusing to build"
+                "{SIGNING_KEY} missing from {secret}: refusing to build"
             )));
         }
         Ok((ghcr, env))

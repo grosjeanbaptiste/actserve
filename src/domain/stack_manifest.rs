@@ -29,6 +29,8 @@ pub struct StackManifest {
     /// The script run on the server once the files and units are in place, relative to
     /// `remote_dir` (the cdn: its secret, its restart).
     pub start: Option<String>,
+    /// The script of the stack's one-shot job, same rules as `start` (the cdn: its geo build).
+    pub build: Option<String>,
     /// The manifest file itself, named in every error.
     pub source: PathBuf,
 }
@@ -47,6 +49,7 @@ struct Raw {
     network: Option<String>,
     backup_dir: Option<String>,
     start: Option<String>,
+    build: Option<String>,
 }
 
 /// A unit or network name goes into shell commands: `[A-Za-z0-9_.-]`, never a leading `-`.
@@ -105,10 +108,12 @@ impl StackManifest {
                 "invalid backup_dir {d:?}: relative to $HOME, no `..`"
             ));
         }
-        if let Some(s) = raw.start.as_deref().filter(|s| !valid_start(s)) {
-            return bad(format!(
-                "invalid start {s:?}: relative to remote_dir, no `..`, no quote or space"
-            ));
+        for (key, value) in [("start", &raw.start), ("build", &raw.build)] {
+            if let Some(s) = value.as_deref().filter(|s| !valid_start(s)) {
+                return bad(format!(
+                    "invalid {key} {s:?}: relative to remote_dir, no `..`, no quote or space"
+                ));
+            }
         }
         let base = source.parent().unwrap_or(Path::new("."));
         Ok(Self {
@@ -123,6 +128,7 @@ impl StackManifest {
             network: raw.network,
             backup_dir: raw.backup_dir,
             start: raw.start,
+            build: raw.build,
             source: source.to_path_buf(),
         })
     }

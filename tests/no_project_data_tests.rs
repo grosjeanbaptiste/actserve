@@ -10,7 +10,6 @@ const ALLOWED: &[&str] = &[
     "src/domain/api_podman.rs",
     "src/domain/baseline.rs",
     "src/domain/deploy.rs",
-    "src/domain/geo_build.rs",
     "src/domain/observe.rs",
     "src/domain/rotate.rs",
     "src/domain/stacks.rs",

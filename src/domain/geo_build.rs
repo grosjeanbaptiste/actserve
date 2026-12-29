@@ -1,12 +1,9 @@
-//! The geo build on the CDN host: stages and the commands run on the server.
-use crate::domain::errors::DomainError;
+//! The geo build on the CDN host: stages and the commands run on the server, every value read
+//! from the stack manifest. What stays here is the contract (ADR-190 point 4): the manifest's
+//! `build` script answers `start STAGE` (env exported, ghcr login done) and `follow` (attached,
+//! exits with the build's code).
+use crate::domain::{errors::DomainError, stack_manifest::StackManifest};
 
-/// The cdn stack's secret and its tmpfs copy (ADR-190 slice 3b moves them to the cdn manifest).
-pub const CDN_SECRET: &str = "acteble-cdn-prod";
-pub const CDN_ENV_PATH: &str = "/dev/shm/acteble-cdn.env";
-
-/// Name of the container of the `acteble_cdn-geo-builder` Pod (`<pod>-<container>`).
-pub const GEO_BUILD_NAME: &str = "acteble_cdn-geo-builder-geo-builder";
 /// The secret key that signs the geo manifest; a build without it is refused.
 pub const SIGNING_KEY: &str = "CDN_MANIFEST_SIGNING_KEY";
 
@@ -41,32 +38,30 @@ impl GeoStage {
     }
 }
 
-const GEO_IMAGE: &str = "ghcr.io/acteble/acteble_geo:latest";
-const GEO_CONFIG: &str = "/opt/acteble/cdn/geo-build-config.yaml";
-
-/// Starts the `acteble_cdn-geo-builder` `.kube` unit of the CDN repository. The stage is the data
-/// of its `geo-build` ConfigMap (a Pod argument is `$(GEO_STAGE)`); the signing key comes from
-/// the `acteble-cdn` Secret that `cdn-deploy` wrote, so a missing key stops here. No value is
-/// ever an argument.
-pub fn build_script(stage: GeoStage) -> String {
-    format!(
-        "set -a && . {CDN_ENV_PATH} && set +a\n\
-         podman secret inspect --showsecret acteble-cdn | grep -q manifest_signing_key || {{ echo 'manifest_signing_key missing from the acteble-cdn Secret: run cdn-deploy first' >&2; exit 1; }}\n\
-         podman pull {GEO_IMAGE} || exit 1\n\
-         printf 'apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: geo-build\\ndata:\\n  GEO_STAGE: {stage}\\n' > {GEO_CONFIG} || exit 1\n\
-         systemctl --user start acteble_cdn-geo-builder.service",
-        stage = stage.as_str(),
-    )
+/// The manifest's build script, or a refusal naming the manifest.
+fn build_script(m: &StackManifest) -> Result<String, DomainError> {
+    let build = m.build.as_deref().ok_or_else(|| {
+        DomainError::ValidationError(format!(
+            "{}: no build script (key `build`)",
+            m.source.display()
+        ))
+    })?;
+    Ok(format!("sh '{}/{build}'", m.remote_dir))
 }
 
-/// Streams the logs of the Pod's container, then reads its exit code from the Podman events: the
-/// service ends with status 0 whatever the container did, and `kube down` removes the container
-/// at once. ponytail: the last `died` event of 24 h; a start that never ran keeps the old code
-/// (`start` fails first in that case).
-pub fn follow_command() -> String {
-    format!(
-        "podman logs -f {GEO_BUILD_NAME}; sleep 2; rc=$(podman events --since 24h --stream=false --filter event=died --filter container={GEO_BUILD_NAME} --format '{{{{.ContainerExitCode}}}}' | tail -1); exit ${{rc:-1}}"
-    )
+/// Starts the build detached; the stage is one of four words, the env comes from the tmpfs.
+pub fn build_command(m: &StackManifest, stage: GeoStage) -> Result<String, DomainError> {
+    Ok(format!(
+        "set -a && . {} && set +a && {} start {}",
+        m.env_path,
+        build_script(m)?,
+        stage.as_str()
+    ))
+}
+
+/// Streams the build's logs to the terminal; its exit code is the build's.
+pub fn follow_command(m: &StackManifest) -> Result<String, DomainError> {
+    Ok(format!("{} follow", build_script(m)?))
 }
 
 /// True when `env` (KEY=VALUE lines) sets `key` to a non-empty value.
