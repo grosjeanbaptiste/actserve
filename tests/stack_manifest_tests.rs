@@ -141,3 +141,17 @@ fn the_start_script_never_leaves_the_remote_directory_nor_breaks_a_shell_command
         );
     }
 }
+
+#[test]
+fn the_build_script_follows_the_rules_of_the_start_script() {
+    assert_eq!(parse(EDGE).unwrap().build, None);
+    let m = parse(&format!("{EDGE}build = \"deploy/geo-build.sh\"\n")).unwrap();
+    assert_eq!(m.build.as_deref(), Some("deploy/geo-build.sh"));
+    for bad in ["/tmp/x.sh", "../x.sh", "", "a'b.sh", "a b.sh"] {
+        let e = parse(&format!("{EDGE}build = \"{bad}\"\n")).unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("build")),
+            "{bad}: {e:?}"
+        );
+    }
+}

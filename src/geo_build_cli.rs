@@ -1,5 +1,7 @@
-//! `actserve cdn-build-geo NAME [--stage catalog|tree|publish|all] [--dry-run]`.
+//! `actserve cdn-build-geo SERVER FILE [--stage catalog|tree|publish|all] [--dry-run]`. FILE is
+//! the cdn stack's manifest (ADR-190); its `build` script runs the build.
 //! Secrets come from `$ACTSERVE_ACTESSKEY`, ssh from `$ACTSERVE_SSH`.
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -9,33 +11,37 @@ use crate::adapters::outbound::system::{
 };
 use crate::application::geo_build_service::GeoBuildService;
 use crate::deploy_cli::{CliResult, finish};
-use crate::domain::geo_build::GeoStage;
+use crate::domain::{geo_build::GeoStage, stack_manifest::StackManifest};
 use crate::fleet_cli::inventory_and_ssh;
 
 const USAGE: &str =
-    "usage: actserve cdn-build-geo NAME [--stage catalog|tree|publish|all] [--dry-run]";
+    "usage: actserve cdn-build-geo SERVER FILE [--stage catalog|tree|publish|all] [--dry-run]";
 
 struct Request<'a> {
     name: &'a str,
+    file: &'a str,
     stage: &'a str,
     dry_run: bool,
 }
 
-/// One name, optionally `--stage S` and `--dry-run`; anything else is a usage error.
+/// A server and a manifest, optionally `--stage S` and `--dry-run`; anything else is a usage error.
 fn parse(args: &[String]) -> Option<Request<'_>> {
-    let (mut name, mut stage, mut dry_run) = (None, "all", false);
+    let (mut positional, mut stage, mut dry_run) = (Vec::new(), "all", false);
     let mut it = args.iter().map(String::as_str);
     while let Some(arg) = it.next() {
         match arg {
             "--dry-run" => dry_run = true,
             "--stage" => stage = it.next().filter(|s| !s.starts_with('-'))?,
             a if a.starts_with('-') => return None,
-            a if name.replace(a).is_none() => {}
-            _ => return None,
+            a => positional.push(a),
         }
     }
+    let [name, file] = positional[..] else {
+        return None;
+    };
     Some(Request {
-        name: name?,
+        name,
+        file,
         stage,
         dry_run,
     })
@@ -63,8 +69,9 @@ pub async fn run_cdn_build_geo(args: &[String]) -> CliResult {
         Ok(s) => s,
         Err(e) => return finish(req.name, Err(e)),
     };
-    finish(
-        req.name,
-        service()?.build(req.name, stage, req.dry_run).await,
-    )
+    let run = match StackManifest::load(Path::new(req.file)) {
+        Ok(m) => service()?.build(req.name, &m, stage, req.dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(req.name, run)
 }

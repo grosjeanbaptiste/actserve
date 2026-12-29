@@ -1,4 +1,5 @@
 //! `GeoBuildService`: the geo build on the CDN host, every port faked.
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -11,6 +12,7 @@ use actserve::domain::{
     geo_build::GeoStage,
     harden::ItemOutcome,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use actserve::ports::outbound::{
     hostname_probe::HostnameProbePort,
@@ -85,7 +87,7 @@ impl SecretStorePort for Store {
                 details: None,
             });
         }
-        Ok(SecretValue::new(if n == "acteble-cdn-prod" {
+        Ok(SecretValue::new(if n == "demo-cdn-prod" {
             self.1.to_string()
         } else {
             "ghcr-value".to_string()
@@ -121,6 +123,26 @@ fn service(o: Opts) -> (GeoBuildService, Arc<Log>) {
     );
     (s, log)
 }
+fn manifest_with(extra: &str) -> StackManifest {
+    StackManifest::parse(
+        &format!(
+            r#"
+name = "cdn"
+remote_dir = "/srv/demo/cdn"
+files = ["deploy"]
+units = "quadlet"
+image = "registry.example/demo_geo:1"
+secret = "demo-cdn-prod"
+env_path = "/dev/shm/demo-cdn.env"
+{extra}"#
+        ),
+        Path::new("/src/cdn/deploy.toml"),
+    )
+    .unwrap()
+}
+fn manifest() -> StackManifest {
+    manifest_with("build = \"deploy/geo-build.sh\"\n")
+}
 fn items(run: &HardenRun) -> Vec<(&'static str, ItemOutcome)> {
     match run {
         HardenRun::Done(v) => v.iter().map(|i| (i.item, i.outcome.clone())).collect(),
@@ -137,7 +159,10 @@ fn failed_with(run: &HardenRun, item: &str) -> String {
 #[tokio::test]
 async fn a_build_starts_detached_then_follows_and_reports_both() {
     let (s, log) = service(opts());
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert_eq!(
         items(&run),
         vec![
@@ -149,30 +174,32 @@ async fn a_build_starts_detached_then_follows_and_reports_both() {
     let all = log.all();
     assert!(
         all.iter()
-            .any(|l| l.starts_with("attach ta podman logs -f acteble_cdn-geo-builder-geo-builder"))
+            .any(|l| l.starts_with("attach ta sh '/srv/demo/cdn/deploy/geo-build.sh' follow"))
     );
     assert!(
         all.iter()
-            .any(|l| l.contains("GEO_STAGE: all") && l.contains("podman login ghcr.io"))
+            .any(|l| l.contains("geo-build.sh' start all") && l.contains("podman login ghcr.io"))
     );
 }
 
 #[tokio::test]
 async fn the_env_goes_to_the_tmpfs_by_stdin_and_is_removed_after() {
     let (s, log) = service(opts());
-    s.build("a", GeoStage::Tree, false).await.unwrap();
+    s.build("a", &manifest(), GeoStage::Tree, false)
+        .await
+        .unwrap();
     let all = log.all();
     let write = all
         .iter()
-        .position(|l| l.contains("cat > '/dev/shm/acteble-cdn.env'"))
+        .position(|l| l.contains("cat > '/dev/shm/demo-cdn.env'"))
         .unwrap();
     let start = all
         .iter()
-        .position(|l| l.contains("GEO_STAGE: tree"))
+        .position(|l| l.contains("geo-build.sh' start tree"))
         .unwrap();
     let remove = all
         .iter()
-        .position(|l| l.contains("rm -f '/dev/shm/acteble-cdn.env'"))
+        .position(|l| l.contains("rm -f '/dev/shm/demo-cdn.env'"))
         .unwrap();
     assert!(write < start && start < remove, "{all:?}");
     assert!(
@@ -184,11 +211,13 @@ async fn the_env_goes_to_the_tmpfs_by_stdin_and_is_removed_after() {
 #[tokio::test]
 async fn the_ghcr_token_travels_on_stdin_never_in_an_argument() {
     let (s, log) = service(opts());
-    s.build("a", GeoStage::All, false).await.unwrap();
+    s.build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     let start = log
         .all()
         .into_iter()
-        .find(|l| l.contains("GEO_STAGE: all"))
+        .find(|l| l.contains("geo-build.sh' start all"))
         .unwrap();
     assert!(start.contains("[ghcr-value]"), "{start}");
     assert!(!start.replace("[ghcr-value]", "").contains("ghcr-value"));
@@ -197,11 +226,13 @@ async fn the_ghcr_token_travels_on_stdin_never_in_an_argument() {
 #[tokio::test]
 async fn the_follow_runs_after_the_env_file_is_gone() {
     let (s, log) = service(opts());
-    s.build("a", GeoStage::All, false).await.unwrap();
+    s.build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     let all = log.all();
     let remove = all
         .iter()
-        .position(|l| l.contains("rm -f '/dev/shm/acteble-cdn.env'"))
+        .position(|l| l.contains("rm -f '/dev/shm/demo-cdn.env'"))
         .unwrap();
     let attach = all.iter().position(|l| l.starts_with("attach")).unwrap();
     assert!(remove < attach, "{all:?}");
@@ -213,7 +244,10 @@ async fn another_host_is_refused_and_nothing_runs() {
         host: "other",
         ..opts()
     });
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert!(
         matches!(run, HardenRun::Refused(HostStatus::WrongHost { .. })),
         "{run:?}"
@@ -224,14 +258,20 @@ async fn another_host_is_refused_and_nothing_runs() {
 #[tokio::test]
 async fn an_unknown_name_is_not_found() {
     let (s, _) = service(opts());
-    let e = s.build("zz", GeoStage::All, false).await.unwrap_err();
+    let e = s
+        .build("zz", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap_err();
     assert!(matches!(e, DomainError::NotFound { .. }), "{e:?}");
 }
 
 #[tokio::test]
 async fn a_dry_run_lists_both_steps_and_reads_and_runs_nothing() {
     let (s, log) = service(opts());
-    let run = s.build("a", GeoStage::All, true).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, true)
+        .await
+        .unwrap();
     assert_eq!(
         items(&run),
         vec![
@@ -244,12 +284,15 @@ async fn a_dry_run_lists_both_steps_and_reads_and_runs_nothing() {
 
 #[tokio::test]
 async fn a_locked_secret_stops_before_the_server_is_touched() {
-    for locked in ["ghcr-read-packages", "acteble-cdn-prod"] {
+    for locked in ["ghcr-read-packages", "demo-cdn-prod"] {
         let (s, log) = service(Opts {
             locked: vec![locked],
             ..opts()
         });
-        let run = s.build("a", GeoStage::All, false).await.unwrap();
+        let run = s
+            .build("a", &manifest(), GeoStage::All, false)
+            .await
+            .unwrap();
         assert!(failed_with(&run, "secrets").contains("locked"));
         assert_eq!(exit_code(&run), 1);
         assert!(
@@ -264,10 +307,13 @@ async fn a_locked_secret_stops_before_the_server_is_touched() {
 async fn a_missing_signing_key_refuses_before_the_server_is_touched() {
     for env in ["MINIO_ROOT_USER=u\n", "CDN_MANIFEST_SIGNING_KEY=\n", ""] {
         let (s, log) = service(Opts { env, ..opts() });
-        let run = s.build("a", GeoStage::All, false).await.unwrap();
+        let run = s
+            .build("a", &manifest(), GeoStage::All, false)
+            .await
+            .unwrap();
         let m = failed_with(&run, "secrets");
         assert!(
-            m.contains("CDN_MANIFEST_SIGNING_KEY") && m.contains("acteble-cdn-prod"),
+            m.contains("CDN_MANIFEST_SIGNING_KEY") && m.contains("demo-cdn-prod"),
             "{m}"
         );
         assert!(log.all().iter().all(|l| l.starts_with("secret ")));
@@ -277,10 +323,15 @@ async fn a_missing_signing_key_refuses_before_the_server_is_touched() {
 #[tokio::test]
 async fn no_failure_message_carries_a_secret_value() {
     let (s, _) = service(Opts {
-        shell: vec![("acteble_cdn-geo-builder.service", 1)],
+        shell: vec![("geo-build.sh' start", 1)],
         ..opts()
     });
-    let out = render("a", &s.build("a", GeoStage::All, false).await.unwrap());
+    let out = render(
+        "a",
+        &s.build("a", &manifest(), GeoStage::All, false)
+            .await
+            .unwrap(),
+    );
     assert!(
         !out.contains("sign-me") && !out.contains("ghcr-value"),
         "{out}"
@@ -290,17 +341,20 @@ async fn no_failure_message_carries_a_secret_value() {
 #[tokio::test]
 async fn a_failed_start_stops_without_following_and_still_removes_the_env() {
     let (s, log) = service(Opts {
-        shell: vec![("acteble_cdn-geo-builder.service", 1)],
+        shell: vec![("geo-build.sh' start", 1)],
         ..opts()
     });
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert_eq!(items(&run).len(), 1);
     assert!(failed_with(&run, "start").contains("exit 1"));
     let all = log.all();
     assert!(all.iter().all(|l| !l.starts_with("attach")));
     assert!(
         all.iter()
-            .any(|l| l.contains("rm -f '/dev/shm/acteble-cdn.env'"))
+            .any(|l| l.contains("rm -f '/dev/shm/demo-cdn.env'"))
     );
 }
 
@@ -310,7 +364,10 @@ async fn a_failed_build_is_reported_with_its_exit_code() {
         term: Ok(Some(3)),
         ..opts()
     });
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert_eq!(items(&run)[0], ("start", ItemOutcome::Applied));
     assert!(failed_with(&run, "follow").contains("exit 3"));
     assert_eq!(exit_code(&run), 1);
@@ -322,7 +379,10 @@ async fn a_follow_killed_by_a_signal_is_a_failure_not_a_success() {
         term: Ok(None),
         ..opts()
     });
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert!(failed_with(&run, "follow").contains("signal"));
 }
 
@@ -332,7 +392,10 @@ async fn a_follow_that_cannot_start_is_a_failure_naming_why() {
         term: Err("no tty"),
         ..opts()
     });
-    let run = s.build("a", GeoStage::All, false).await.unwrap();
+    let run = s
+        .build("a", &manifest(), GeoStage::All, false)
+        .await
+        .unwrap();
     assert!(failed_with(&run, "follow").contains("no tty"));
 }
 
@@ -345,8 +408,24 @@ async fn the_stage_reaches_the_server() {
         GeoStage::All,
     ] {
         let (s, log) = service(opts());
-        s.build("a", stage, false).await.unwrap();
-        let want = format!("GEO_STAGE: {}", stage.as_str());
+        s.build("a", &manifest(), stage, false).await.unwrap();
+        let want = format!("geo-build.sh' start {}", stage.as_str());
         assert!(log.all().iter().any(|l| l.contains(&want)), "{want}");
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_without_a_build_script_is_refused_in_both_modes_and_nothing_runs() {
+    for dry in [false, true] {
+        let (s, log) = service(opts());
+        let e = s
+            .build("a", &manifest_with(""), GeoStage::All, dry)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("build")),
+            "{e:?}"
+        );
+        assert!(log.all().is_empty(), "{:?}", log.all());
     }
 }
