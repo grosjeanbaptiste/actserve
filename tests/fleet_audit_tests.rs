@@ -180,6 +180,9 @@ fn render_prints_the_audit_output_or_why_it_was_refused_or_unreadable() {
     );
 }
 
+/// What `edge_deploy::audit_command` makes of a manifest whose `remote_dir` is `/srv/demo/edge`.
+const COMMAND: &str = "cd '/srv/demo/edge' && sudo -n ./edge audit --runtime podman";
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("actserve-audit-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -197,16 +200,22 @@ fn fake_ssh(dir: &std::path::Path, body: &str) -> PathBuf {
 async fn the_adapter_runs_edge_audit_with_sudo_after_ending_the_options() {
     let ssh = fake_ssh(
         &scratch("args"),
-        r#"case "$*" in *"BatchMode=yes"*" -- t cd '/opt/acteble/edge' && sudo -n ./edge audit --runtime podman") echo conforming;; *) echo "bad args: $*" >&2; exit 9;; esac"#,
+        r#"case "$*" in *"BatchMode=yes"*" -- t cd '/srv/demo/edge' && sudo -n ./edge audit --runtime podman") echo conforming;; *) echo "bad args: $*" >&2; exit 9;; esac"#,
     );
-    let got = SshEdgeAudit::new(ssh).audit("t").await.unwrap();
+    let got = SshEdgeAudit::new(ssh, Ok(COMMAND.into()))
+        .audit("t")
+        .await
+        .unwrap();
     assert_eq!(got, report(AuditVerdict::Conforming, "conforming\n"));
 }
 
 #[tokio::test]
 async fn the_adapter_maps_exit_1_to_a_deviation_keeping_the_output() {
     let ssh = fake_ssh(&scratch("dev"), "echo 'ufw off'; exit 1");
-    let got = SshEdgeAudit::new(ssh).audit("t").await.unwrap();
+    let got = SshEdgeAudit::new(ssh, Ok(COMMAND.into()))
+        .audit("t")
+        .await
+        .unwrap();
     assert_eq!(got, report(AuditVerdict::Deviation, "ufw off\n"));
 }
 
@@ -217,7 +226,10 @@ async fn the_adapter_maps_any_other_status_to_unreadable_with_stderr() {
             &scratch(&format!("unr{code}")),
             &format!("echo 'Connection refused' >&2; exit {code}"),
         );
-        let got = SshEdgeAudit::new(ssh).audit("t").await.unwrap();
+        let got = SshEdgeAudit::new(ssh, Ok(COMMAND.into()))
+            .audit("t")
+            .await
+            .unwrap();
         assert!(
             matches!(&got.verdict, AuditVerdict::Unreadable { reason } if reason.contains("Connection refused")),
             "{code}: {got:?}"
@@ -228,9 +240,27 @@ async fn the_adapter_maps_any_other_status_to_unreadable_with_stderr() {
 #[tokio::test]
 async fn the_adapter_with_a_missing_binary_is_an_error_not_a_verdict() {
     let missing = scratch("missing").join("no-such-ssh");
-    let err = SshEdgeAudit::new(missing).audit("t").await.unwrap_err();
+    let err = SshEdgeAudit::new(missing, Ok(COMMAND.into()))
+        .audit("t")
+        .await
+        .unwrap_err();
     assert!(
         matches!(err, DomainError::ExecutionFailed { .. }),
         "{err:?}"
     );
+}
+
+#[tokio::test]
+async fn the_adapter_without_a_readable_manifest_is_unreadable_and_runs_nothing() {
+    let dir = scratch("nomanifest");
+    let ssh = fake_ssh(&dir, &format!("touch '{}/ran'", dir.display()));
+    let got = SshEdgeAudit::new(ssh, Err("cannot read /x/deploy.toml".into()))
+        .audit("t")
+        .await
+        .unwrap();
+    assert!(
+        matches!(&got.verdict, AuditVerdict::Unreadable { reason } if reason.contains("/x/deploy.toml")),
+        "{got:?}"
+    );
+    assert!(!dir.join("ran").exists());
 }

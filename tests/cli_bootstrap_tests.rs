@@ -20,6 +20,14 @@ fn stage(name: &str, ssh_body: &str) -> (PathBuf, PathBuf) {
     ] {
         std::fs::write(s.join(f), c).unwrap();
     }
+    // The edge manifest the bootstrap's audit reads; its files are absent, so a deploy
+    // still stops before any call.
+    std::fs::create_dir_all(dir.join("no-edge")).unwrap();
+    std::fs::write(
+        dir.join("no-edge/deploy.toml"),
+        "name = \"edge\"\nremote_dir = \"/srv/demo/edge\"\nfiles = [\"Caddyfile\"]\nunits = \"quadlet\"\nimage = \"registry.example/demo_edge:1\"\nsecret = \"demo-edge-prod\"\nenv_path = \"/dev/shm/demo-edge.env\"\n",
+    )
+    .unwrap();
     let ssh = dir.join("ssh");
     std::fs::write(&ssh, format!("#!/bin/sh\n{ssh_body}\n")).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -1,8 +1,8 @@
 //! The server commands of the binary: `actserve status [NAME]` and
-//! `actserve audit NAME` and
+//! `actserve audit SERVER FILE` and
 //! `actserve harden NAME [--dry-run]`. The inventory is `$ACTCONF_STATE_ROOT/servers.txt`
 //! (default `~/machine`), ssh is `$ACTSERVE_SSH` (default `ssh`).
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -58,19 +58,31 @@ pub async fn run_status(name: Option<&str>) -> CliResult {
     })
 }
 
-/// Audit one server. Exit 0 conforming, 1 deviation or not the expected
-/// host, 3 unreadable, 2 unknown name or no name.
-/// `verb` is `audit` or `edge-audit` (the name `acteble` used): same audit, usage names the verb typed.
-pub async fn run_audit(verb: &str, name: Option<&str>) -> CliResult {
-    let Some(name) = name else {
-        eprintln!("usage: actserve {verb} NAME");
+/// Audit one server with the edge of manifest FILE (ADR-190). Exit 0 conforming, 1 deviation
+/// or not the expected host, 3 unreadable, 2 unknown name, unreadable manifest or usage.
+/// `verb` is `audit` or `edge-audit`: same audit, usage names the verb typed.
+pub async fn run_audit(verb: &str, args: &[String]) -> CliResult {
+    let [name, file] = args else {
+        eprintln!("usage: actserve {verb} SERVER FILE");
         return Ok(ExitCode::from(2));
     };
+    if name.starts_with('-') || file.starts_with('-') {
+        eprintln!("usage: actserve {verb} SERVER FILE");
+        return Ok(ExitCode::from(2));
+    }
+    let manifest = match crate::domain::stack_manifest::StackManifest::load(Path::new(file)) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("actserve: {e}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let command = crate::domain::edge_deploy::audit_command(&manifest);
     let (inventory, ssh) = inventory_and_ssh()?;
     let service = FleetAuditService::new(
         inventory,
         Arc::new(SshHostnameProbe::new(ssh.clone())),
-        Arc::new(SshEdgeAudit::new(ssh)),
+        Arc::new(SshEdgeAudit::new(ssh, Ok(command))),
     );
     match service.audit(name).await {
         Ok(run) => {
@@ -229,7 +241,10 @@ pub async fn run_bootstrap(verb: &str, args: &[String]) -> CliResult {
         Arc::new(FleetAuditService::new(
             inventory,
             probe,
-            Arc::new(SshEdgeAudit::new(ssh)),
+            Arc::new(SshEdgeAudit::new(
+                ssh,
+                crate::stack_wiring::edge_audit_command(),
+            )),
         )),
     );
     finish(name, service.run(name, dry_run).await)

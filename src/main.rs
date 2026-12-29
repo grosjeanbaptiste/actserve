@@ -29,7 +29,7 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("status") => return fleet_cli::run_status(args.get(1).map(String::as_str)).await,
         Some(verb @ ("audit" | "edge-audit")) => {
-            return fleet_cli::run_audit(verb, args.get(1).map(String::as_str)).await;
+            return fleet_cli::run_audit(verb, &args[1..]).await;
         }
         Some(verb @ ("bootstrap" | "apply")) => {
             return fleet_cli::run_bootstrap(verb, &args[1..]).await;

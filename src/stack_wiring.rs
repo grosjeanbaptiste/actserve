@@ -11,9 +11,21 @@ pub(crate) fn stack_deploy() -> Result<Arc<ServiceStackDeploy>, Box<dyn std::err
     Ok(Arc::new(ServiceStackDeploy::new(
         edge_cli::service()?,
         cdn_cli::service()?,
-        &edge_dir()?.join("deploy.toml"),
+        &edge_manifest()?,
         &cdn_cli::cdn_dir()?,
     )))
+}
+
+pub(crate) fn edge_manifest() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(edge_dir()?.join("deploy.toml"))
+}
+
+/// The audit command of the edge manifest, or why there is none (the bootstrap's audit).
+pub(crate) fn edge_audit_command() -> Result<String, String> {
+    let path = edge_manifest().map_err(|e| e.to_string())?;
+    crate::domain::stack_manifest::StackManifest::load(&path)
+        .map(|m| crate::domain::edge_deploy::audit_command(&m))
+        .map_err(|e| e.to_string())
 }
 
 fn edge_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {

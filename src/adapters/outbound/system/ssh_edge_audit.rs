@@ -10,29 +10,42 @@ use crate::domain::{
 };
 use crate::ports::outbound::edge_audit::EdgeAuditPort;
 
-/// Where the edge binary lives on a server.
-// ponytail: one fixed path, per-server stacks move it into servers/<name>/.
-const EDGE_AUDIT: &str = "cd '/opt/acteble/edge' && sudo -n ./edge audit --runtime podman";
-
-/// Runs `ssh -o BatchMode=yes -- <target> "cd … && sudo -n ./edge audit --runtime podman"`:
-/// exit 0 is conforming, 1 a deviation, any other status is unreadable.
+/// Runs `ssh -o BatchMode=yes -- <target> <command>`, the command being
+/// `edge_deploy::audit_command` of the edge manifest: exit 0 is conforming, 1 a deviation,
+/// any other status is unreadable. Without a command (the manifest could not be read), every
+/// audit is unreadable, with that reason, and ssh is not run.
 pub struct SshEdgeAudit {
     ssh: PathBuf,
+    command: Result<String, String>,
 }
 
 impl SshEdgeAudit {
-    pub fn new(ssh: impl Into<PathBuf>) -> Self {
-        Self { ssh: ssh.into() }
+    pub fn new(ssh: impl Into<PathBuf>, command: Result<String, String>) -> Self {
+        Self {
+            ssh: ssh.into(),
+            command,
+        }
     }
 }
 
 #[async_trait]
 impl EdgeAuditPort for SshEdgeAudit {
     async fn audit(&self, ssh_target: &str) -> Result<AuditReport, DomainError> {
+        let command = match &self.command {
+            Ok(command) => command,
+            Err(reason) => {
+                return Ok(AuditReport {
+                    verdict: AuditVerdict::Unreadable {
+                        reason: reason.clone(),
+                    },
+                    output: String::new(),
+                });
+            }
+        };
         let out = retry_busy(|| {
             Command::new(&self.ssh)
                 .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-                .args(["--", ssh_target, EDGE_AUDIT])
+                .args(["--", ssh_target, command])
                 .output()
         })
         .await

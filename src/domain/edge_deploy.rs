@@ -42,3 +42,11 @@ pub fn start_command(m: &StackManifest) -> String {
         "install -m 600 {env} '{dir}/.env' && cd '{dir}' && ./edge up --runtime podman --env-file {dir}/.env"
     )
 }
+
+/// The edge audits its own host (root needed: firewall, sshd); run where its binary lives.
+pub fn audit_command(m: &StackManifest) -> String {
+    format!(
+        "cd '{}' && sudo -n ./edge audit --runtime podman",
+        m.remote_dir
+    )
+}
