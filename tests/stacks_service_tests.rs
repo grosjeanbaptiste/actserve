@@ -9,6 +9,7 @@ use actserve::domain::{
     errors::DomainError,
     fleet::{FleetHost, HostStatus},
     harden::ItemOutcome,
+    stack_manifest::StackManifest,
     stacks::DeployOutcome,
 };
 use actserve::ports::outbound::{
@@ -99,8 +100,27 @@ fn rig(
         Arc::new(data),
         shell.clone(),
         deploy.clone(),
+        edge_manifest(),
     );
     Rig { svc, shell, deploy }
+}
+
+fn edge_manifest() -> Result<StackManifest, String> {
+    StackManifest::parse(
+        r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+service = "demo_edge-caddy"
+network = "demo_edge"
+"#,
+        std::path::Path::new("/src/demo/deploy.toml"),
+    )
+    .map_err(|e| e.to_string())
 }
 
 const STACKS: &str = "cdn|run\napi|held\n";
@@ -128,7 +148,7 @@ async fn an_edge_that_is_up_is_checked_and_never_touched() {
             .lock()
             .unwrap()
             .iter()
-            .any(|c| c.contains("start acteble_edge-network"))
+            .any(|c| c.contains("start demo_edge-network"))
     );
 }
 
@@ -136,7 +156,7 @@ async fn an_edge_that_is_up_is_checked_and_never_touched() {
 async fn a_missing_network_is_created_then_a_missing_caddy_is_started_by_the_deploy() {
     let r = rig(
         "h1",
-        vec![("network exists", 1), ("acteble_edge-caddy", 1)],
+        vec![("network exists", 1), ("demo_edge-caddy", 1)],
         STACKS,
         DeployOutcome::Started,
     );
@@ -149,7 +169,7 @@ async fn a_missing_network_is_created_then_a_missing_caddy_is_started_by_the_dep
             .lock()
             .unwrap()
             .iter()
-            .any(|c| c == "systemctl --user start acteble_edge-network.service")
+            .any(|c| c == "systemctl --user start demo_edge-network.service")
     );
 }
 
@@ -157,7 +177,7 @@ async fn a_missing_network_is_created_then_a_missing_caddy_is_started_by_the_dep
 async fn a_deploy_that_cannot_start_is_a_failure_with_its_reason() {
     let r = rig(
         "h1",
-        vec![("acteble_edge-caddy", 1)],
+        vec![("demo_edge-caddy", 1)],
         STACKS,
         DeployOutcome::Unavailable("not ported yet".into()),
     );
@@ -170,7 +190,7 @@ async fn a_deploy_that_cannot_start_is_a_failure_with_its_reason() {
 async fn a_failing_network_creation_stops_before_caddy() {
     let r = rig(
         "h1",
-        vec![("network exists", 1), ("start acteble_edge-network", 1)],
+        vec![("network exists", 1), ("start demo_edge-network", 1)],
         STACKS,
         DeployOutcome::Started,
     );
@@ -184,7 +204,7 @@ async fn a_failing_network_creation_stops_before_caddy() {
             .lock()
             .unwrap()
             .iter()
-            .any(|c| c.contains("acteble_edge-caddy"))
+            .any(|c| c.contains("demo_edge-caddy"))
     );
 }
 
@@ -194,7 +214,7 @@ async fn a_dry_run_starts_nothing() {
         "h1",
         vec![
             ("network exists", 1),
-            ("acteble_edge-caddy", 1),
+            ("demo_edge-caddy", 1),
             ("acteble_cdn", 1),
         ],
         STACKS,
@@ -214,7 +234,7 @@ async fn a_dry_run_starts_nothing() {
             .lock()
             .unwrap()
             .iter()
-            .any(|c| c.contains("start acteble_edge-network"))
+            .any(|c| c.contains("start demo_edge-network"))
     );
 }
 
@@ -297,4 +317,81 @@ async fn edge_render_names_the_step() {
         render("a", &run),
         "edge network   applied\nedge caddy     ok\n"
     );
+}
+
+#[tokio::test]
+async fn the_edge_checks_come_from_the_manifest() {
+    let r = rig("h1", vec![], STACKS, DeployOutcome::Started);
+    r.svc.edge("a", false).await.unwrap();
+    let calls = r.shell.calls.lock().unwrap().clone();
+    assert!(
+        calls.iter().any(|c| c == "podman network exists demo_edge"),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "systemctl --user is-active --quiet demo_edge-caddy.service"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn without_a_readable_manifest_the_edge_fails_naming_why_and_runs_nothing() {
+    let shell = Arc::new(Shell {
+        rules: vec![],
+        calls: Mutex::new(vec![]),
+    });
+    let svc = StacksService::new(
+        Arc::new(Inventory),
+        Arc::new(Probe("h1")),
+        Arc::new(Data(HashMap::from([("stacks.txt", STACKS)]))),
+        shell.clone(),
+        Arc::new(Deploy(DeployOutcome::Started, Mutex::new(vec![]))),
+        Err("cannot read /x/deploy.toml".into()),
+    );
+    let run = svc.edge("a", false).await.unwrap();
+    assert!(
+        matches!(&outcomes(&run)[..], [ItemOutcome::Failed(m)] if m.contains("/x/deploy.toml")),
+        "{run:?}"
+    );
+    assert!(shell.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_manifest_without_network_or_service_fails_naming_the_key() {
+    for key in ["network", "service"] {
+        let m = edge_manifest().unwrap();
+        let m = StackManifest {
+            network: if key == "network" {
+                None
+            } else {
+                m.network.clone()
+            },
+            service: if key == "service" {
+                None
+            } else {
+                m.service.clone()
+            },
+            ..m
+        };
+        let shell = Arc::new(Shell {
+            rules: vec![],
+            calls: Mutex::new(vec![]),
+        });
+        let svc = StacksService::new(
+            Arc::new(Inventory),
+            Arc::new(Probe("h1")),
+            Arc::new(Data(HashMap::from([("stacks.txt", STACKS)]))),
+            shell.clone(),
+            Arc::new(Deploy(DeployOutcome::Started, Mutex::new(vec![]))),
+            Ok(m),
+        );
+        let run = svc.edge("a", false).await.unwrap();
+        assert!(
+            matches!(&outcomes(&run)[..], [ItemOutcome::Failed(r)] if r.contains(key)),
+            "{key}: {run:?}"
+        );
+        assert!(shell.calls.lock().unwrap().is_empty(), "{key}");
+    }
 }

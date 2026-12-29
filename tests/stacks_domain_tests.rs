@@ -1,6 +1,6 @@
 use actserve::domain::errors::DomainError;
 use actserve::domain::stacks::{
-    CADDY_CHECK, DeclaredStack, NETWORK_APPLY, NETWORK_CHECK, Stack, StackMode, parse_stacks,
+    DeclaredStack, Stack, StackMode, network_apply, network_check, parse_stacks, unit_active,
 };
 
 fn problem(text: &str) -> String {
@@ -49,14 +49,17 @@ fn unknown_names_unknown_modes_and_missing_modes_are_reported_in_one_pass() {
 
 #[test]
 fn the_commands_go_through_podman_and_the_user_systemd_units() {
-    assert_eq!(NETWORK_CHECK, "podman network exists acteble_edge");
     assert_eq!(
-        NETWORK_APPLY,
-        "systemctl --user start acteble_edge-network.service"
+        network_check("demo_edge"),
+        "podman network exists demo_edge"
     );
     assert_eq!(
-        CADDY_CHECK,
-        "systemctl --user is-active --quiet acteble_edge-caddy.service"
+        network_apply("demo_edge"),
+        "systemctl --user start demo_edge-network.service"
+    );
+    assert_eq!(
+        unit_active("demo_edge-caddy"),
+        "systemctl --user is-active --quiet demo_edge-caddy.service"
     );
 }
 

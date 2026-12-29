@@ -9,6 +9,7 @@ use crate::domain::{
     errors::DomainError,
     fleet::{FleetHost, HostStatus},
     harden::{ItemOutcome, ItemReport},
+    stack_manifest::StackManifest,
     stacks::{self, DeployOutcome, StackMode, parse_stacks},
 };
 use crate::ports::outbound::{
@@ -16,6 +17,12 @@ use crate::ports::outbound::{
     remote_shell::RemoteShellPort, server_inventory::ServerInventoryPort,
     stack_deploy::StackDeployPort,
 };
+
+/// A key the edge step needs, or the error naming it and the manifest.
+fn required<'a>(m: &StackManifest, v: &'a Option<String>, key: &str) -> Result<&'a str, String> {
+    v.as_deref()
+        .ok_or_else(|| format!("{}: no `{key}` key", m.source.display()))
+}
 
 /// Steps 4 and 5 of the bootstrap: the edge (shared network, Caddy) and the
 /// declared stacks. Same contract as `HardenService`; what a step starts, the
@@ -26,6 +33,8 @@ pub struct StacksService {
     data: Arc<dyn DeclaredDataPort>,
     shell: Arc<dyn RemoteShellPort>,
     deploy: Arc<dyn StackDeployPort>,
+    /// The edge manifest (network and Caddy unit), or why it could not be read.
+    edge: Result<StackManifest, String>,
 }
 
 impl StacksService {
@@ -35,6 +44,7 @@ impl StacksService {
         data: Arc<dyn DeclaredDataPort>,
         shell: Arc<dyn RemoteShellPort>,
         deploy: Arc<dyn StackDeployPort>,
+        edge: Result<StackManifest, String>,
     ) -> Self {
         Self {
             inventory,
@@ -42,7 +52,17 @@ impl StacksService {
             data,
             shell,
             deploy,
+            edge,
         }
+    }
+
+    /// The edge's network and Caddy unit, or why there are none.
+    fn edge_names(&self) -> Result<(&str, &str), String> {
+        let m = self.edge.as_ref().map_err(Clone::clone)?;
+        Ok((
+            required(m, &m.network, "network")?,
+            required(m, &m.service, "service")?,
+        ))
     }
 
     /// The host, once it answered as expected; otherwise the refusal.
@@ -82,17 +102,28 @@ impl StacksService {
         };
         let t = host.ssh_target();
         let mut items = Vec::new();
+        let (network, service) = match self.edge_names() {
+            Ok(names) => names,
+            Err(why) => {
+                push(&mut items, "edge", "network", ItemOutcome::Failed(why));
+                return Ok(HardenRun::Done(items));
+            }
+        };
+        let (check, apply) = (
+            stacks::network_check(network),
+            stacks::network_apply(network),
+        );
         let net = check_apply(
             &*self.shell,
             t,
-            Cmd(stacks::NETWORK_CHECK, None),
-            Cmd(stacks::NETWORK_APPLY, None),
+            Cmd(&check, None),
+            Cmd(&apply, None),
             dry_run,
         )
         .await?;
         if push(&mut items, "edge", "network", net) {
             let caddy = self
-                .start_item(t, stacks::CADDY_CHECK, "edge", dry_run)
+                .start_item(t, &stacks::unit_active(service), "edge", dry_run)
                 .await?;
             push(&mut items, "edge", "caddy", caddy);
         }

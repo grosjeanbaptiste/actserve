@@ -1,9 +1,10 @@
 //! The CDN stack deploy: names and the commands run on the server. The stack
 //! is made of rootless Podman Quadlet units of the user session.
-use crate::domain::{
-    observe::Stack,
-    stacks::{NETWORK_APPLY, NETWORK_CHECK},
-};
+use crate::domain::observe::Stack;
+
+/// The edge's network, which the cdn joins (ADR-190 slice 3 moves it to the cdn manifest).
+const NETWORK_CHECK: &str = "podman network exists acteble_edge";
+const NETWORK_APPLY: &str = "systemctl --user start acteble_edge-network.service";
 
 pub const CDN_SECRET: &str = "acteble-cdn-prod";
 pub const CDN_ENV_PATH: &str = "/dev/shm/acteble-cdn.env";

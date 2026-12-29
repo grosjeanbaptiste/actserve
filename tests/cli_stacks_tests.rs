@@ -1,4 +1,4 @@
-//! `actserve edge NAME` and `actserve stacks NAME` through the real binary, ssh replaced by a script.
+//! `actserve edge SERVER FILE` and `actserve stacks NAME` through the real binary, ssh replaced by a script.
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -12,6 +12,9 @@ fn stage(name: &str, ssh_body: &str, stacks: &str) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     std::fs::write(dir.join("servers/acteble/stacks.txt"), stacks).unwrap();
+    // The edge manifest; its files are absent, so a deploy stops before any call.
+    std::fs::create_dir_all(dir.join("edge")).unwrap();
+    std::fs::write(dir.join("edge/deploy.toml"), MANIFEST).unwrap();
     let ssh = dir.join("ssh");
     std::fs::write(&ssh, format!("#!/bin/sh\n{ssh_body}\n")).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -37,6 +40,26 @@ const SSH: &str = r#"case "$*" in *" hostname") echo host-1; exit 0;; esac
 case "$*" in *"$FAIL"*) [ -n "$FAIL" ] && exit 1;; esac
 exit 0"#;
 
+const MANIFEST: &str = r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+service = "demo_edge-caddy"
+network = "demo_edge"
+"#;
+
+/// `edge SERVER <the staged manifest> [more]`.
+fn edge(dir: &Path, ssh: &Path, server: &str, more: &[&str]) -> Output {
+    let file = dir.join("edge/deploy.toml");
+    let mut args = vec!["edge", server, file.to_str().unwrap()];
+    args.extend(more);
+    run(dir, ssh, &args)
+}
+
 fn text(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
@@ -44,7 +67,7 @@ fn text(o: &Output) -> String {
 #[test]
 fn an_edge_that_is_up_prints_ok_lines_and_exits_0() {
     let (dir, ssh) = stage("edge-ok", SSH, "cdn|run\n");
-    let out = run(&dir, &ssh, &["edge", "acteble"]);
+    let out = edge(&dir, &ssh, "acteble", &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(text(&out), "edge network   ok\nedge caddy     ok\n");
 }
@@ -53,13 +76,13 @@ fn an_edge_that_is_up_prints_ok_lines_and_exits_0() {
 fn a_missing_caddy_fails_naming_the_edge_files_the_deploy_needs() {
     let (dir, ssh) = stage(
         "edge-down",
-        &format!("FAIL=acteble_edge-caddy\n{SSH}"),
+        &format!("FAIL=demo_edge-caddy\n{SSH}"),
         "cdn|run\n",
     );
-    let out = run(&dir, &ssh, &["edge", "acteble"]);
+    let out = edge(&dir, &ssh, "acteble", &[]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        text(&out).contains("edge caddy     fail (") && text(&out).contains("no-edge/deploy.toml"),
+        text(&out).contains("edge caddy     fail (") && text(&out).contains("edge/deploy.toml"),
         "{}",
         text(&out)
     );
@@ -69,10 +92,10 @@ fn a_missing_caddy_fails_naming_the_edge_files_the_deploy_needs() {
 fn an_edge_dry_run_says_would_apply_and_exits_0() {
     let (dir, ssh) = stage(
         "edge-dry",
-        &format!("FAIL=acteble_edge-caddy\n{SSH}"),
+        &format!("FAIL=demo_edge-caddy\n{SSH}"),
         "cdn|run\n",
     );
-    let out = run(&dir, &ssh, &["edge", "acteble", "--dry-run"]);
+    let out = edge(&dir, &ssh, "acteble", &["--dry-run"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(text(&out).contains("edge caddy     would apply\n"));
 }
@@ -99,7 +122,7 @@ fn a_bad_stacks_file_exits_1_naming_the_file_and_line() {
 #[test]
 fn another_host_exits_3_for_both_steps() {
     let (dir, ssh) = stage("wrong", "echo other-box", "cdn|run\n");
-    assert_eq!(run(&dir, &ssh, &["edge", "acteble"]).status.code(), Some(3));
+    assert_eq!(edge(&dir, &ssh, "acteble", &[]).status.code(), Some(3));
     assert_eq!(
         run(&dir, &ssh, &["stacks", "acteble"]).status.code(),
         Some(3)
@@ -109,18 +132,42 @@ fn another_host_exits_3_for_both_steps() {
 #[test]
 fn usage_errors_and_unknown_names_exit_2() {
     let (dir, ssh) = stage("usage", SSH, "cdn|run\n");
-    for step in ["edge", "stacks"] {
-        for args in [
-            vec![step],
-            vec![step, "--dry-run"],
-            vec![step, "acteble", "--x"],
-        ] {
+    let file = dir.join("edge/deploy.toml");
+    let file = file.to_str().unwrap();
+    for (step, usage, cases) in [
+        (
+            "edge",
+            "usage: actserve edge SERVER FILE [--dry-run]",
+            vec![
+                vec!["edge"],
+                vec!["edge", "--dry-run"],
+                vec!["edge", "acteble"],
+                vec!["edge", "acteble", file, "--x"],
+            ],
+        ),
+        (
+            "stacks",
+            "usage: actserve stacks NAME [--dry-run]",
+            vec![
+                vec!["stacks"],
+                vec!["stacks", "--dry-run"],
+                vec!["stacks", "acteble", "--x"],
+            ],
+        ),
+    ] {
+        for args in cases {
             let out = run(&dir, &ssh, &args);
             assert_eq!(out.status.code(), Some(2), "{args:?}");
-            let usage = format!("usage: actserve {step} NAME [--dry-run]");
-            assert!(String::from_utf8_lossy(&out.stderr).contains(&usage));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(usage),
+                "{args:?}"
+            );
         }
-        let out = run(&dir, &ssh, &[step, "nope"]);
+        let out = if step == "edge" {
+            edge(&dir, &ssh, "nope", &[])
+        } else {
+            run(&dir, &ssh, &[step, "nope"])
+        };
         assert_eq!(out.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&out.stderr).contains("nope"));
     }
@@ -149,4 +196,13 @@ fn running_applications_are_checked_by_their_units() {
         lines[2].starts_with("stacks actedu ") && lines[2].contains("not started by the bootstrap"),
         "{t}"
     );
+}
+
+#[test]
+fn an_edge_without_its_manifest_fails_naming_it() {
+    let (dir, ssh) = stage("edge-nomanifest", SSH, "cdn|run\n");
+    std::fs::remove_file(dir.join("edge/deploy.toml")).unwrap();
+    let out = edge(&dir, &ssh, "acteble", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(text(&out).contains("edge/deploy.toml"), "{}", text(&out));
 }

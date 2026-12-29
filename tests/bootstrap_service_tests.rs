@@ -157,10 +157,29 @@ fn rig(
             data,
             shell.clone(),
             Arc::new(Deploy),
+            edge_manifest(),
         )),
         Arc::new(FleetAuditService::new(inv, pr, audit.clone())),
     );
     Rig { svc, shell, audit }
+}
+
+fn edge_manifest() -> Result<actserve::domain::stack_manifest::StackManifest, String> {
+    actserve::domain::stack_manifest::StackManifest::parse(
+        r#"
+name = "edge"
+remote_dir = "/srv/demo/edge"
+files = ["Caddyfile"]
+units = "quadlet"
+image = "registry.example/demo_edge:1"
+secret = "demo-edge-prod"
+env_path = "/dev/shm/demo-edge.env"
+service = "demo_edge-caddy"
+network = "demo_edge"
+"#,
+        std::path::Path::new("/src/demo/deploy.toml"),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn items(r: &HardenRun) -> Vec<(String, ItemOutcome)> {
@@ -242,7 +261,7 @@ async fn a_failing_step_stops_the_run_before_the_next_step_and_the_audit() {
 async fn a_failing_network_creation_stops_before_the_audit() {
     let r = rig(
         "h1",
-        vec![("network exists", 1), ("start acteble_edge-network", 1)],
+        vec![("network exists", 1), ("start demo_edge-network", 1)],
         AuditVerdict::Conforming,
         &[],
     );

@@ -25,7 +25,7 @@ fn stage(name: &str, ssh_body: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(dir.join("no-edge")).unwrap();
     std::fs::write(
         dir.join("no-edge/deploy.toml"),
-        "name = \"edge\"\nremote_dir = \"/srv/demo/edge\"\nfiles = [\"Caddyfile\"]\nunits = \"quadlet\"\nimage = \"registry.example/demo_edge:1\"\nsecret = \"demo-edge-prod\"\nenv_path = \"/dev/shm/demo-edge.env\"\n",
+        "name = \"edge\"\nremote_dir = \"/srv/demo/edge\"\nfiles = [\"Caddyfile\"]\nunits = \"quadlet\"\nimage = \"registry.example/demo_edge:1\"\nsecret = \"demo-edge-prod\"\nenv_path = \"/dev/shm/demo-edge.env\"\nservice = \"demo_edge-caddy\"\nnetwork = \"demo_edge\"\n",
     )
     .unwrap();
     let ssh = dir.join("ssh");
