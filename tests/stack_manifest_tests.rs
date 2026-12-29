@@ -116,3 +116,28 @@ fn the_backup_directory_is_relative_to_home_and_never_climbs_out() {
         );
     }
 }
+
+#[test]
+fn the_start_script_is_read_relative_to_the_remote_directory() {
+    assert_eq!(parse(EDGE).unwrap().start, None);
+    let m = parse(&format!("{EDGE}start = \"deploy/start.sh\"\n")).unwrap();
+    assert_eq!(m.start.as_deref(), Some("deploy/start.sh"));
+}
+
+#[test]
+fn the_start_script_never_leaves_the_remote_directory_nor_breaks_a_shell_command() {
+    for bad in [
+        "/tmp/x.sh",
+        "../x.sh",
+        "deploy/../../x.sh",
+        "",
+        "a'b.sh",
+        "a b.sh",
+    ] {
+        let e = parse(&format!("{EDGE}start = \"{bad}\"\n")).unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("start")),
+            "{bad}: {e:?}"
+        );
+    }
+}

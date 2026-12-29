@@ -1,5 +1,9 @@
 //! The geo build on the CDN host: stages and the commands run on the server.
-use crate::domain::{cdn::CDN_ENV_PATH, errors::DomainError};
+use crate::domain::errors::DomainError;
+
+/// The cdn stack's secret and its tmpfs copy (ADR-190 slice 3b moves them to the cdn manifest).
+pub const CDN_SECRET: &str = "acteble-cdn-prod";
+pub const CDN_ENV_PATH: &str = "/dev/shm/acteble-cdn.env";
 
 /// Name of the container of the `acteble_cdn-geo-builder` Pod (`<pod>-<container>`).
 pub const GEO_BUILD_NAME: &str = "acteble_cdn-geo-builder-geo-builder";

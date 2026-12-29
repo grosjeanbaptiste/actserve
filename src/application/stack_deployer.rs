@@ -13,14 +13,14 @@ use crate::domain::{
 };
 use crate::ports::outbound::stack_deploy::StackDeployPort;
 
-/// The real `StackDeployPort`: `"edge"` is the edge deploy of its manifest, `"cdn"` the cdn
-/// deploy. The caller (`StacksService`) already checked the host, so the
+/// The real `StackDeployPort`: `"edge"` and `"cdn"` are the deploys of their manifests, read
+/// at each start. The caller (`StacksService`) already checked the host, so the
 /// services run on the bare target. Any other stack is refused by name.
 pub struct ServiceStackDeploy {
     edge: EdgeDeployService,
     cdn: CdnDeployService,
     edge_manifest: PathBuf,
-    cdn_dir: PathBuf,
+    cdn_manifest: PathBuf,
 }
 
 impl ServiceStackDeploy {
@@ -28,13 +28,13 @@ impl ServiceStackDeploy {
         edge: EdgeDeployService,
         cdn: CdnDeployService,
         edge_manifest: &Path,
-        cdn_dir: &Path,
+        cdn_manifest: &Path,
     ) -> Self {
         Self {
             edge,
             cdn,
             edge_manifest: edge_manifest.to_path_buf(),
-            cdn_dir: cdn_dir.to_path_buf(),
+            cdn_manifest: cdn_manifest.to_path_buf(),
         }
     }
 }
@@ -57,11 +57,10 @@ impl StackDeployPort for ServiceStackDeploy {
                 Ok(m) => self.edge.deploy_verified(ssh_target, &m, false).await,
                 Err(e) => Err(e),
             },
-            "cdn" => {
-                self.cdn
-                    .deploy_verified(ssh_target, &self.cdn_dir, false)
-                    .await
-            }
+            "cdn" => match StackManifest::load(&self.cdn_manifest) {
+                Ok(m) => self.cdn.deploy_verified(ssh_target, &m, false).await,
+                Err(e) => Err(e),
+            },
             other => {
                 return Ok(DeployOutcome::Unavailable(format!(
                     "{other} is not started by the bootstrap: use `actserve deploy`"

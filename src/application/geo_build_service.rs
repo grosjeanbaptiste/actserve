@@ -7,11 +7,13 @@ use crate::application::{
     remote_env::with_remote_env_value,
 };
 use crate::domain::{
-    cdn::{CDN_ENV_PATH, CDN_SECRET},
     deploy::GHCR_SECRET,
     errors::DomainError,
     fleet::HostStatus,
-    geo_build::{GeoStage, SIGNING_KEY, build_script, env_has_value, follow_command},
+    geo_build::{
+        CDN_ENV_PATH, CDN_SECRET, GeoStage, SIGNING_KEY, build_script, env_has_value,
+        follow_command,
+    },
     harden::{ItemOutcome, ItemReport},
     podman::ghcr_wrapped,
     secret::SecretValue,
