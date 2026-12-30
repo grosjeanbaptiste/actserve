@@ -1,8 +1,10 @@
 //! `actserve rotate NAME TARGET [--dry-run] [--yes]`, TARGET one of jwt|postgres|minio|all.
 //! A real rotation needs `--yes`. The database user is `$ACTEBLE_DB_USER` (default
 //! `acteble_prod`), `machine` is `$ACTSERVE_MACHINE`, entropy is `/dev/urandom`; the API
-//! files, scp and the secret store are those of `actserve deploy`.
+//! manifest is `$ACTEBLE_API_DIR/deploy.toml` (default `~/Source/Acteble/acteble_api`) until
+//! ADR-190 slice 4b; scp and the secret store are those of `actserve deploy`.
 //! Exit 0 done, 1 a step failed or invalid input, 3 not the expected host, 2 unknown name or usage.
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -12,14 +14,23 @@ use crate::adapters::outbound::system::{
     ssh_hostname_probe::SshHostnameProbe, ssh_remote_shell::SshRemoteShell,
 };
 use crate::application::rotate_service::{RotatePorts, RotateService};
-use crate::deploy_cli::{CliResult, api_dir, finish};
+use crate::deploy_cli::{CliResult, finish};
 use crate::domain::{
     errors::DomainError,
     rotate::{DEFAULT_DB_USER, RotateTarget},
+    stack_manifest::StackManifest,
 };
 use crate::fleet_cli::inventory_and_ssh;
 
 const USAGE: &str = "usage: actserve rotate NAME jwt|postgres|minio|all [--dry-run] [--yes]";
+
+fn api_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(std::env::var("ACTEBLE_API_DIR")
+        .map(PathBuf::from)
+        .or_else(|_| {
+            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_api"))
+        })?)
+}
 
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
@@ -81,8 +92,9 @@ pub async fn run_rotate(args: &[String]) -> CliResult {
             )),
         );
     }
-    finish(
-        name,
-        service()?.rotate(name, target, &api_dir()?, dry_run).await,
-    )
+    let run = match StackManifest::load(&api_dir()?.join("deploy.toml")) {
+        Ok(m) => service()?.rotate(name, target, &m, dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }

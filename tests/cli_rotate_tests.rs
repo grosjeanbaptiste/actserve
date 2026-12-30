@@ -1,7 +1,6 @@
 //! `actserve rotate` through the real binary: ssh, scp, actesskey and machine are scripts.
 mod common;
 
-use actserve::domain::api_podman::API_UNIT_FILES;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -24,11 +23,13 @@ impl Env {
             "acteble|fake-target.invalid|host-1\n",
         )
         .unwrap();
-        for f in API_UNIT_FILES {
+        for f in ["server/quadlet/demo_api.network", "server/deploy/start.sh"] {
             let path = dir.join("api").join(f);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "x").unwrap();
         }
+        // Until ADR-190 slice 4b, rotate reads the manifest of `$ACTEBLE_API_DIR`.
+        std::fs::write(dir.join("api/deploy.toml"), common::API_MANIFEST).unwrap();
         std::fs::write(dir.join("prod.env"), common::full_api_env()).unwrap();
         script(&dir.join("ssh"), SSH);
         script(&dir.join("scp"), "echo \"scp $*\" >> \"$LOG\"");
@@ -71,7 +72,7 @@ cat >> "$LOG"
 case "$*" in *psql*) echo "psql: role missing" >&2; exit ${PSQL_RC:-0};; esac
 exit 0"#;
 const ACTESSKEY: &str = r#"case "$1" in
-  get) if [ "$2" = acteble-api-prod ]; then cat "$PROD_ENV"; else printf 'value-of-%s\n' "$2"; fi;;
+  get) if [ "$2" = demo-api-prod ]; then cat "$PROD_ENV"; else printf 'value-of-%s\n' "$2"; fi;;
   kv-set) echo "actesskey kv-set $2" >> "$LOG"; cat >> "$KV";;
 esac"#;
 
@@ -87,7 +88,7 @@ fn a_dry_run_prints_the_plan_and_changes_nothing() {
     assert_eq!(
         text(&out.stdout),
         "rotate database  would apply\nrotate secret    would apply\nrotate persist   would apply\n\
-         deploy prepare   would apply\ndeploy copy      would apply\ndeploy restart   would apply\n"
+         deploy prepare   would apply\ndeploy copy      would apply\ndeploy units     would apply\ndeploy restart   would apply\n"
     );
     assert_eq!(e.log(), "");
     assert_eq!(e.kv(), "");
@@ -131,7 +132,7 @@ fn a_jwt_rotation_writes_one_key_persists_and_redeploys_without_printing_it() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         text(&out.stdout),
-        "rotate secret    applied\nrotate persist   applied\ndeploy prepare   applied\ndeploy copy      applied\ndeploy restart   applied\n"
+        "rotate secret    applied\nrotate persist   applied\ndeploy prepare   applied\ndeploy copy      applied\ndeploy units     applied\ndeploy restart   applied\n"
     );
     let kv = e.kv();
     let (key, value) = kv.trim_end().split_once('\t').unwrap();
@@ -140,7 +141,7 @@ fn a_jwt_rotation_writes_one_key_persists_and_redeploys_without_printing_it() {
     let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert!(!shown.contains(value));
     let log = e.log();
-    assert!(log.contains("actesskey kv-set acteble-api-prod"), "{log}");
+    assert!(log.contains("actesskey kv-set demo-api-prod"), "{log}");
     assert!(log.contains("machine autocommit"), "{log}");
     assert!(!log.contains("psql"), "{log}");
     assert!(log.find("kv-set").unwrap() < log.find("machine autocommit").unwrap());

@@ -1,12 +1,10 @@
-//! The names of the API deploy and the image tags it accepts.
-use actserve::domain::deploy::{API_ENV_PATH, API_SECRET, GHCR_SECRET, valid_image_tag};
-use actserve::domain::secret::{valid_secret_name, valid_tmpfs_path};
+//! The names shared by the image deploys and the image tags they accept.
+use actserve::domain::deploy::{GHCR_SECRET, valid_image_tag};
+use actserve::domain::secret::valid_secret_name;
 
 #[test]
-fn the_names_are_valid_secret_and_tmpfs_names() {
-    assert!(valid_secret_name(API_SECRET) && valid_secret_name(GHCR_SECRET));
-    assert!(valid_tmpfs_path(API_ENV_PATH));
-    assert_eq!(API_SECRET, "acteble-api-prod");
+fn the_ghcr_secret_is_a_valid_secret_name() {
+    assert!(valid_secret_name(GHCR_SECRET));
     assert_eq!(GHCR_SECRET, "ghcr-read-packages");
 }
 
