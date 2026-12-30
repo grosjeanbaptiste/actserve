@@ -1,7 +1,7 @@
 //! `RotateService`: credential rotation of the API, with every port faked.
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -15,6 +15,7 @@ use actserve::domain::{
     harden::ItemOutcome,
     rotate::RotateTarget,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use actserve::ports::outbound::{
     hostname_probe::HostnameProbePort,
@@ -99,7 +100,7 @@ impl SecretStorePort for Store {
                 details: None,
             });
         }
-        if n == "acteble-api-prod" {
+        if n == "demo-api-prod" {
             return Ok(SecretValue::new(common::full_api_env()));
         }
         Ok(SecretValue::new(format!("value-of-{n}")))
@@ -202,8 +203,8 @@ fn service(o: Opts) -> (RotateService, Arc<Log>, Written) {
         written,
     )
 }
-fn dir() -> &'static Path {
-    Path::new("/src/api")
+fn dir() -> StackManifest {
+    common::api_manifest()
 }
 fn items(run: &HardenRun) -> Vec<(&'static str, &'static str, ItemOutcome)> {
     match run {
@@ -216,7 +217,7 @@ fn items(run: &HardenRun) -> Vec<(&'static str, &'static str, ItemOutcome)> {
 }
 async fn rotate(o: Opts, target: RotateTarget, dry: bool) -> (HardenRun, Arc<Log>, Written) {
     let (s, log, written) = service(o);
-    let run = s.rotate("a", target, dir(), dry).await.unwrap();
+    let run = s.rotate("a", target, &dir(), dry).await.unwrap();
     (run, log, written)
 }
 fn pos(log: &Log, needle: &str) -> usize {
@@ -237,6 +238,7 @@ async fn a_dry_run_names_every_step_and_changes_nothing() {
             ("rotate", "persist", ItemOutcome::WouldApply),
             ("deploy", "prepare", ItemOutcome::WouldApply),
             ("deploy", "copy", ItemOutcome::WouldApply),
+            ("deploy", "units", ItemOutcome::WouldApply),
             ("deploy", "restart", ItemOutcome::WouldApply),
         ]
     );
@@ -249,7 +251,10 @@ async fn a_dry_run_names_every_step_and_changes_nothing() {
 async fn a_dry_run_of_jwt_has_no_database_step() {
     let (run, _, _) = rotate(opts(), RotateTarget::Jwt, true).await;
     let names: Vec<_> = items(&run).iter().map(|(_, i, _)| *i).collect();
-    assert_eq!(names, ["secret", "persist", "prepare", "copy", "restart"]);
+    assert_eq!(
+        names,
+        ["secret", "persist", "prepare", "copy", "units", "restart"]
+    );
 }
 
 #[tokio::test]
@@ -259,7 +264,7 @@ async fn a_wrong_host_is_refused_and_nothing_runs() {
             host: "other",
             ..opts()
         });
-        let run = s.rotate("a", RotateTarget::All, dir(), dry).await.unwrap();
+        let run = s.rotate("a", RotateTarget::All, &dir(), dry).await.unwrap();
         assert!(matches!(
             run,
             HardenRun::Refused(HostStatus::WrongHost { .. })
@@ -273,7 +278,7 @@ async fn a_wrong_host_is_refused_and_nothing_runs() {
 async fn an_unknown_server_is_not_found() {
     let (s, _, _) = service(opts());
     let e = s
-        .rotate("zz", RotateTarget::Jwt, dir(), false)
+        .rotate("zz", RotateTarget::Jwt, &dir(), false)
         .await
         .unwrap_err();
     assert!(matches!(e, DomainError::NotFound { .. }), "{e:?}");
@@ -283,15 +288,15 @@ async fn an_unknown_server_is_not_found() {
 async fn a_missing_api_file_stops_everything_before_a_secret_is_read() {
     for dry in [false, true] {
         let (s, log, _) = service(Opts {
-            missing: vec!["/src/api/server/quadlet/acteble_api.network".into()],
+            missing: vec!["/src/api/server/quadlet".into()],
             ..opts()
         });
         let e = s
-            .rotate("a", RotateTarget::All, dir(), dry)
+            .rotate("a", RotateTarget::All, &dir(), dry)
             .await
             .unwrap_err();
         assert!(
-            matches!(&e, DomainError::ValidationError(m) if m.contains("acteble_api.network")),
+            matches!(&e, DomainError::ValidationError(m) if m.contains("/src/api/server/quadlet") && m.contains("deploy.toml")),
             "{e:?}"
         );
         assert!(log.all().is_empty(), "{:?}", log.all());
@@ -305,7 +310,7 @@ async fn a_bad_database_user_stops_a_postgres_rotation_before_any_remote_call() 
         ..opts()
     });
     let e = s
-        .rotate("a", RotateTarget::Postgres, dir(), false)
+        .rotate("a", RotateTarget::Postgres, &dir(), false)
         .await
         .unwrap_err();
     assert!(matches!(e, DomainError::ValidationError(_)), "{e:?}");
@@ -328,7 +333,7 @@ async fn the_database_user_does_not_matter_when_the_database_is_left_alone() {
 
 #[tokio::test]
 async fn a_locked_secret_stops_the_rotation_before_anything_changes() {
-    for locked in ["acteble-api-prod", "ghcr-read-packages"] {
+    for locked in ["demo-api-prod", "ghcr-read-packages"] {
         let (run, log, written) = rotate(
             Opts {
                 locked: vec![locked],
@@ -376,6 +381,7 @@ async fn a_postgres_rotation_changes_the_database_then_the_secret_then_persists_
             ("rotate", "persist", ItemOutcome::Applied),
             ("deploy", "prepare", ItemOutcome::Applied),
             ("deploy", "copy", ItemOutcome::Applied),
+            ("deploy", "units", ItemOutcome::Applied),
             ("deploy", "restart", ItemOutcome::Applied),
         ]
     );
@@ -383,8 +389,8 @@ async fn a_postgres_rotation_changes_the_database_then_the_secret_then_persists_
     let alter = pos(&log, "ALTER USER");
     assert!(log.all()[alter].contains(&format!("PASSWORD '{password}'")));
     assert!(log.all()[alter].contains("psql -U 'acteble_prod' -v ON_ERROR_STOP=1"));
-    assert!(alter < pos(&log, "set acteble-api-prod POSTGRES_PASSWORD"));
-    assert!(pos(&log, "set acteble-api-prod") < pos(&log, "persist"));
+    assert!(alter < pos(&log, "set demo-api-prod POSTGRES_PASSWORD"));
+    assert!(pos(&log, "set demo-api-prod") < pos(&log, "persist"));
     assert!(pos(&log, "persist") < pos(&log, "copy ta"));
     assert_eq!(
         *written.lock().unwrap(),
@@ -392,7 +398,7 @@ async fn a_postgres_rotation_changes_the_database_then_the_secret_then_persists_
     );
     assert_eq!(log.count("random 32"), 1);
     // The deploy read the secrets again, after the change.
-    assert!(log.count("get acteble-api-prod") >= 2);
+    assert!(log.count("get demo-api-prod") >= 2);
 }
 
 #[tokio::test]
@@ -410,7 +416,7 @@ async fn the_password_travels_on_stdin_never_in_a_command_line() {
 async fn all_rotates_four_keys_of_the_documented_sizes_in_one_write() {
     let (run, log, written) = rotate(opts(), RotateTarget::All, false).await;
     assert_eq!(exit_code(&run), 0, "{}", render("a", &run));
-    assert_eq!(log.count("set acteble-api-prod"), 1);
+    assert_eq!(log.count("set demo-api-prod"), 1);
     let w = written.lock().unwrap().clone();
     let keys: Vec<_> = w.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
@@ -552,10 +558,13 @@ async fn a_failed_deploy_is_reported_after_the_rotation_was_made() {
     )
     .await;
     assert_eq!(exit_code(&run), 1);
-    assert_eq!(log.count("set acteble-api-prod"), 1);
+    assert_eq!(log.count("set demo-api-prod"), 1);
     let names: Vec<_> = items(&run).iter().map(|(_, i, _)| *i).collect();
-    assert_eq!(names, ["secret", "persist", "prepare", "copy", "restart"]);
-    assert!(matches!(items(&run)[4].2, ItemOutcome::Failed(_)));
+    assert_eq!(
+        names,
+        ["secret", "persist", "prepare", "copy", "units", "restart"]
+    );
+    assert!(matches!(items(&run)[5].2, ItemOutcome::Failed(_)));
 }
 
 #[tokio::test]

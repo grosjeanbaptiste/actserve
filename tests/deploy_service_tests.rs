@@ -1,5 +1,5 @@
 //! `DeployService`: deploy and rollback of the API, with every port faked.
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -13,6 +13,7 @@ use actserve::domain::{
     fleet::{FleetHost, HostStatus},
     harden::ItemOutcome,
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use actserve::ports::outbound::{
     hostname_probe::HostnameProbePort,
@@ -94,7 +95,7 @@ impl SecretStorePort for Store {
                 details: None,
             });
         }
-        if n == "acteble-api-prod" {
+        if n == "demo-api-prod" {
             return Ok(SecretValue::new(self.2.clone()));
         }
         Ok(SecretValue::new(format!("value-of-{n}")))
@@ -130,8 +131,8 @@ fn service(o: Opts) -> (DeployService, Arc<Log>) {
     );
     (s, log)
 }
-fn dir() -> &'static Path {
-    Path::new("/src/api")
+fn m() -> StackManifest {
+    common::api_manifest()
 }
 fn items(run: &HardenRun) -> Vec<(&'static str, ItemOutcome)> {
     match run {
@@ -141,77 +142,86 @@ fn items(run: &HardenRun) -> Vec<(&'static str, ItemOutcome)> {
 }
 
 #[tokio::test]
-async fn a_deploy_reads_both_secrets_prepares_copies_restarts_and_cleans_up() {
+async fn a_deploy_reads_both_secrets_prepares_copies_installs_restarts_and_cleans_up() {
     let (s, log) = service(opts());
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &m(), false).await.unwrap();
     assert_eq!(
         items(&run),
         [
             ("prepare", ItemOutcome::Applied),
             ("copy", ItemOutcome::Applied),
+            ("units", ItemOutcome::Applied),
             ("restart", ItemOutcome::Applied)
         ]
     );
     assert_eq!(exit_code(&run), 0);
     let l = log.all();
     assert_eq!(l[0], "secret ghcr-read-packages");
-    assert_eq!(l[1], "secret acteble-api-prod");
-    assert_eq!(
-        l[2],
-        "shell ta [-] mkdir -p '/opt/acteble/api' \"$HOME/.config/containers/systemd\""
-    );
+    assert_eq!(l[1], "secret demo-api-prod");
     assert!(
-        l[3].starts_with("copy ta acteble_api.network,acteble_api_postgres.volume,"),
+        l[2].starts_with("shell ta [-] mkdir -p '/srv/demo/api'"),
         "{}",
-        l[3]
+        l[2]
     );
-    assert!(l[3].ends_with("acteble_api-api.container -> .config/containers/systemd"));
+    assert_eq!(l[3], "copy ta quadlet,deploy -> /srv/demo/api");
+    assert!(
+        l[4].starts_with("shell ta [-] for f in '/srv/demo/api/quadlet'/*"),
+        "{}",
+        l[4]
+    );
     assert_eq!(
-        l[4],
+        l[5],
         format!(
-            "shell ta [{}] umask 077 && cat > '/dev/shm/acteble-api.env'",
+            "shell ta [{}] umask 077 && cat > '/dev/shm/demo-api.env'",
             common::full_api_env()
         )
     );
     assert!(
-        l[5].starts_with("shell ta [value-of-ghcr-read-packages] podman login ghcr.io"),
+        l[6].starts_with("shell ta [value-of-ghcr-read-packages] podman login ghcr.io"),
         "{}",
-        l[5]
+        l[6]
     );
-    assert!(l[5].contains("podman secret create") && l[5].contains("systemctl --user restart"));
-    assert_eq!(l[6], "shell ta [-] rm -f '/dev/shm/acteble-api.env'");
-    assert_eq!(l.len(), 7);
+    assert!(
+        l[6].contains(
+            "set -a && . /dev/shm/demo-api.env && set +a && sh '/srv/demo/api/deploy/start.sh'"
+        ),
+        "{}",
+        l[6]
+    );
+    assert_eq!(l[7], "shell ta [-] rm -f '/dev/shm/demo-api.env'");
+    assert_eq!(l.len(), 8);
 }
 
 #[tokio::test]
 async fn a_dry_run_touches_nothing_and_reads_no_secret() {
     let (s, log) = service(opts());
-    let run = s.deploy("a", dir(), true).await.unwrap();
+    let run = s.deploy("a", &m(), true).await.unwrap();
     assert_eq!(
         items(&run),
         [
             ("prepare", ItemOutcome::WouldApply),
             ("copy", ItemOutcome::WouldApply),
+            ("units", ItemOutcome::WouldApply),
             ("restart", ItemOutcome::WouldApply)
         ]
     );
     assert!(log.all().is_empty());
     assert_eq!(
         render("a", &run),
-        "deploy prepare   would apply\ndeploy copy      would apply\ndeploy restart   would apply\n"
+        "deploy prepare   would apply\ndeploy copy      would apply\ndeploy units     would apply\ndeploy restart   would apply\n"
     );
 }
 
 #[tokio::test]
-async fn a_missing_local_unit_is_a_validation_error_in_both_modes_and_runs_nothing() {
+async fn a_missing_local_file_is_a_validation_error_naming_the_manifest_in_both_modes() {
     for dry in [false, true] {
         let (s, log) = service(Opts {
-            missing: vec!["/src/api/server/quadlet/acteble_api.network".into()],
+            missing: vec!["/src/api/server/quadlet".into()],
             ..opts()
         });
-        let e = s.deploy("a", dir(), dry).await.unwrap_err();
+        let e = s.deploy("a", &m(), dry).await.unwrap_err();
         assert!(
-            matches!(&e, DomainError::ValidationError(m) if m.contains("acteble_api.network")),
+            matches!(&e, DomainError::ValidationError(m) if m.contains("/src/api/server/quadlet") && m.contains("/src/api/deploy.toml")),
             "{e:?}"
         );
         assert!(log.all().is_empty());
@@ -226,11 +236,11 @@ async fn an_env_without_a_required_key_stops_before_the_server_is_touched() {
             .replace("LIVEKIT_URL=v\n", ""),
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &m(), false).await.unwrap();
     let it = items(&run);
     assert!(
         matches!(&it[0], ("secrets", ItemOutcome::Failed(m))
-            if m.contains("acteble-api-prod") && m.contains("TURNSTILE_SECRET") && m.contains("LIVEKIT_URL")),
+            if m.contains("demo-api-prod") && m.contains("TURNSTILE_SECRET") && m.contains("LIVEKIT_URL")),
         "{it:?}"
     );
     assert_eq!((it.len(), exit_code(&run)), (1, 1));
@@ -247,7 +257,7 @@ async fn a_failed_prepare_stops_before_the_copy() {
         shell: vec![("mkdir", 1)],
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &m(), false).await.unwrap();
     let it = items(&run);
     assert!(
         matches!(&it[0], ("prepare", ItemOutcome::Failed(_))),
@@ -263,7 +273,7 @@ async fn a_failed_copy_stops_before_any_secret_reaches_the_server() {
         copy_rc: 1,
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &m(), false).await.unwrap();
     let it = items(&run);
     assert!(
         matches!(&it[1], ("copy", ItemOutcome::Failed(m)) if m.contains("scp boom")),
@@ -279,10 +289,10 @@ async fn a_failed_restart_is_reported_and_the_env_file_is_still_removed() {
         shell: vec![("podman login", 5)],
         ..opts()
     });
-    let run = s.deploy("a", dir(), false).await.unwrap();
+    let run = s.deploy("a", &m(), false).await.unwrap();
     let it = items(&run);
     assert!(
-        matches!(&it[2], ("restart", ItemOutcome::Failed(m)) if m.contains("exit 5")),
+        matches!(&it[3], ("restart", ItemOutcome::Failed(m)) if m.contains("exit 5")),
         "{it:?}"
     );
     assert_eq!(exit_code(&run), 1);
@@ -290,18 +300,18 @@ async fn a_failed_restart_is_reported_and_the_env_file_is_still_removed() {
         log.all()
             .last()
             .unwrap()
-            .contains("rm -f '/dev/shm/acteble-api.env'")
+            .contains("rm -f '/dev/shm/demo-api.env'")
     );
 }
 
 #[tokio::test]
 async fn a_locked_secret_fails_before_anything_is_copied() {
-    for locked in ["ghcr-read-packages", "acteble-api-prod"] {
+    for locked in ["ghcr-read-packages", "demo-api-prod"] {
         let (s, log) = service(Opts {
             locked: vec![locked],
             ..opts()
         });
-        let run = s.deploy("a", dir(), false).await.unwrap();
+        let run = s.deploy("a", &m(), false).await.unwrap();
         let it = items(&run);
         assert!(
             matches!(&it[0], ("secrets", ItemOutcome::Failed(m)) if m.contains("locked")),
@@ -323,8 +333,8 @@ async fn the_wrong_host_is_refused_and_nothing_runs() {
         ..opts()
     });
     for run in [
-        s.deploy("a", dir(), false).await.unwrap(),
-        s.rollback("a", "previous", false).await.unwrap(),
+        s.deploy("a", &m(), false).await.unwrap(),
+        s.rollback("a", &m(), "previous", false).await.unwrap(),
     ] {
         assert!(matches!(
             run,
@@ -339,7 +349,7 @@ async fn the_wrong_host_is_refused_and_nothing_runs() {
 async fn an_unknown_server_is_not_found() {
     let (s, _) = service(opts());
     assert!(matches!(
-        s.deploy("zz", dir(), false).await.unwrap_err(),
+        s.deploy("zz", &m(), false).await.unwrap_err(),
         DomainError::NotFound { .. }
     ));
 }
@@ -347,7 +357,7 @@ async fn an_unknown_server_is_not_found() {
 #[tokio::test]
 async fn a_rollback_retags_and_restarts_with_only_the_ghcr_secret() {
     let (s, log) = service(opts());
-    let run = s.rollback("a", "sha-abc", false).await.unwrap();
+    let run = s.rollback("a", &m(), "sha-abc", false).await.unwrap();
     assert_eq!(items(&run), [("restart", ItemOutcome::Applied)]);
     let l = log.all();
     assert_eq!(l[0], "secret ghcr-read-packages");
@@ -356,7 +366,7 @@ async fn a_rollback_retags_and_restarts_with_only_the_ghcr_secret() {
         "{}",
         l[1]
     );
-    assert!(l[1].contains("podman pull ghcr.io/acteble/acteble_api:sha-abc"));
+    assert!(l[1].contains("podman pull registry.example/demo_api:sha-abc"));
     assert_eq!(l.len(), 2, "no env file, no copy: {l:?}");
     assert_eq!(render("a", &run), "rollback restart   applied\n");
 }
@@ -367,14 +377,14 @@ async fn a_failed_rollback_and_a_locked_ghcr_secret_are_reported() {
         shell: vec![("podman login", 4)],
         ..opts()
     });
-    let run = s.rollback("a", "previous", false).await.unwrap();
+    let run = s.rollback("a", &m(), "previous", false).await.unwrap();
     assert!(matches!(&items(&run)[0], ("restart", ItemOutcome::Failed(m)) if m.contains("exit 4")));
     assert_eq!(exit_code(&run), 1);
     let (s, log) = service(Opts {
         locked: vec!["ghcr-read-packages"],
         ..opts()
     });
-    let run = s.rollback("a", "previous", false).await.unwrap();
+    let run = s.rollback("a", &m(), "previous", false).await.unwrap();
     assert!(matches!(&items(&run)[0], ("secrets", ItemOutcome::Failed(m)) if m.contains("locked")));
     assert!(!log.all().iter().any(|l| l.starts_with("shell")));
 }
@@ -382,9 +392,55 @@ async fn a_failed_rollback_and_a_locked_ghcr_secret_are_reported() {
 #[tokio::test]
 async fn a_rollback_dry_run_and_a_bad_tag_touch_nothing() {
     let (s, log) = service(opts());
-    let run = s.rollback("a", "previous", true).await.unwrap();
+    let run = s.rollback("a", &m(), "previous", true).await.unwrap();
     assert_eq!(items(&run), [("restart", ItemOutcome::WouldApply)]);
-    let e = s.rollback("a", "x y", false).await.unwrap_err();
+    let e = s.rollback("a", &m(), "x y", false).await.unwrap_err();
     assert!(matches!(e, DomainError::ValidationError(_)));
+    assert!(log.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_unit_install_stops_before_any_secret_reaches_the_server() {
+    let (s, log) = service(Opts {
+        shell: vec![("for f in", 1)],
+        ..opts()
+    });
+    let run = s.deploy("a", &m(), false).await.unwrap();
+    let it = items(&run);
+    assert!(
+        matches!(&it[2], ("units", ItemOutcome::Failed(_))),
+        "{it:?}"
+    );
+    assert_eq!((it.len(), exit_code(&run)), (3, 1));
+    assert!(!log.all().iter().any(|l| l.contains("cat >")));
+}
+
+#[tokio::test]
+async fn a_manifest_without_a_start_script_is_refused_in_both_modes_and_runs_nothing() {
+    let text = common::API_MANIFEST.replace("start = \"deploy/start.sh\"\n", "");
+    let manifest =
+        StackManifest::parse(&text, std::path::Path::new("/src/api/deploy.toml")).unwrap();
+    for dry in [false, true] {
+        let (s, log) = service(opts());
+        let e = s.deploy("a", &manifest, dry).await.unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(t) if t.contains("start")),
+            "{e:?}"
+        );
+        assert!(log.all().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_rollback_without_a_service_is_refused_and_touches_nothing() {
+    let text = common::API_MANIFEST.replace("service = \"demo_api-api\"\n", "");
+    let manifest =
+        StackManifest::parse(&text, std::path::Path::new("/src/api/deploy.toml")).unwrap();
+    let (s, log) = service(opts());
+    let e = s
+        .rollback("a", &manifest, "previous", false)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, DomainError::ValidationError(_)), "{e:?}");
     assert!(log.all().is_empty());
 }

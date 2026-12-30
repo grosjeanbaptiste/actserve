@@ -1,8 +1,7 @@
-//! `actserve deploy NAME [--dry-run]` and `actserve rollback NAME [TAG] [--dry-run]`.
-//! The API files come from `$ACTEBLE_API_DIR` (default `~/Source/Acteble/acteble_api`),
-//! scp is `$ACTSERVE_SCP` (default `scp`), secrets come from `$ACTSERVE_ACTESSKEY`
-//! (default `actesskey`).
-use std::path::PathBuf;
+//! `actserve deploy SERVER FILE [--dry-run]` and `actserve rollback SERVER FILE [TAG] [--dry-run]`.
+//! FILE is the API stack's manifest, `deploy.toml` (ADR-190); scp is `$ACTSERVE_SCP` (default
+//! `scp`), secrets come from `$ACTSERVE_ACTESSKEY` (default `actesskey`).
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -14,13 +13,13 @@ use crate::application::{
     deploy_service::DeployService,
     harden_service::{self, HardenRun},
 };
-use crate::domain::errors::DomainError;
+use crate::domain::{errors::DomainError, stack_manifest::StackManifest};
 use crate::fleet_cli::inventory_and_ssh;
 
 pub(crate) type CliResult = Result<ExitCode, Box<dyn std::error::Error>>;
 
-const DEPLOY_USAGE: &str = "usage: actserve deploy NAME [--dry-run]";
-const ROLLBACK_USAGE: &str = "usage: actserve rollback NAME [TAG] [--dry-run]";
+const DEPLOY_USAGE: &str = "usage: actserve deploy SERVER FILE [--dry-run]";
+const ROLLBACK_USAGE: &str = "usage: actserve rollback SERVER FILE [TAG] [--dry-run]";
 
 pub(crate) fn service() -> Result<DeployService, Box<dyn std::error::Error>> {
     let (inventory, ssh) = inventory_and_ssh()?;
@@ -33,14 +32,6 @@ pub(crate) fn service() -> Result<DeployService, Box<dyn std::error::Error>> {
         Arc::new(ScpRemoteCopy::new(scp)),
         Arc::new(ActesskeySecretStore::new(key)),
     ))
-}
-
-pub(crate) fn api_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(std::env::var("ACTEBLE_API_DIR")
-        .map(PathBuf::from)
-        .or_else(|_| {
-            std::env::var("HOME").map(|h| PathBuf::from(h).join("Source/Acteble/acteble_api"))
-        })?)
 }
 
 /// Exit 0 done, 1 a step failed or invalid input, 3 not the expected host, 2 unknown name.
@@ -80,22 +71,30 @@ pub async fn run_deploy(args: &[String]) -> CliResult {
         eprintln!("{DEPLOY_USAGE}");
         return Ok(ExitCode::from(2));
     };
-    let [name] = rest.as_slice() else {
+    let [name, file] = rest.as_slice() else {
         eprintln!("{DEPLOY_USAGE}");
         return Ok(ExitCode::from(2));
     };
-    finish(name, service()?.deploy(name, &api_dir()?, dry_run).await)
+    let run = match StackManifest::load(Path::new(file)) {
+        Ok(m) => service()?.deploy(name, &m, dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }
 
 pub async fn run_rollback(args: &[String]) -> CliResult {
     let parsed = split_flag(args).and_then(|(rest, dry)| match rest.as_slice() {
-        [n] => Some((*n, "previous", dry)),
-        [n, t] => Some((*n, *t, dry)),
+        [n, f] => Some((*n, *f, "previous", dry)),
+        [n, f, t] => Some((*n, *f, *t, dry)),
         _ => None,
     });
-    let Some((name, tag, dry_run)) = parsed else {
+    let Some((name, file, tag, dry_run)) = parsed else {
         eprintln!("{ROLLBACK_USAGE}");
         return Ok(ExitCode::from(2));
     };
-    finish(name, service()?.rollback(name, tag, dry_run).await)
+    let run = match StackManifest::load(Path::new(file)) {
+        Ok(m) => service()?.rollback(name, &m, tag, dry_run).await,
+        Err(e) => Err(e),
+    };
+    finish(name, run)
 }

@@ -31,6 +31,8 @@ pub struct StackManifest {
     pub start: Option<String>,
     /// The script of the stack's one-shot job, same rules as `start` (the cdn: its geo build).
     pub build: Option<String>,
+    /// The env keys the `.env` must set, non-empty, before the server is touched.
+    pub required: Vec<String>,
     /// The manifest file itself, named in every error.
     pub source: PathBuf,
 }
@@ -50,6 +52,8 @@ struct Raw {
     backup_dir: Option<String>,
     start: Option<String>,
     build: Option<String>,
+    #[serde(default)]
+    required: Vec<String>,
 }
 
 /// A unit or network name goes into shell commands: `[A-Za-z0-9_.-]`, never a leading `-`.
@@ -77,6 +81,14 @@ fn valid_start(path: &str) -> bool {
         && path
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+}
+
+/// An env key as the `.env` names it: `[A-Z0-9_]`, not empty.
+fn valid_env_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 impl StackManifest {
@@ -115,6 +127,9 @@ impl StackManifest {
                 ));
             }
         }
+        if let Some(k) = raw.required.iter().find(|k| !valid_env_key(k)) {
+            return bad(format!("invalid required key {k:?}: `[A-Z0-9_]`"));
+        }
         let base = source.parent().unwrap_or(Path::new("."));
         Ok(Self {
             name: raw.name,
@@ -129,6 +144,7 @@ impl StackManifest {
             backup_dir: raw.backup_dir,
             start: raw.start,
             build: raw.build,
+            required: raw.required,
             source: source.to_path_buf(),
         })
     }

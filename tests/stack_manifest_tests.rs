@@ -155,3 +155,21 @@ fn the_build_script_follows_the_rules_of_the_start_script() {
         );
     }
 }
+
+#[test]
+fn the_required_env_keys_are_read_and_default_to_none() {
+    assert!(parse(EDGE).unwrap().required.is_empty());
+    let m = parse(&format!("{EDGE}required = [\"JWT_SECRET\", \"A_1\"]\n")).unwrap();
+    assert_eq!(m.required, ["JWT_SECRET", "A_1"]);
+}
+
+#[test]
+fn a_required_key_that_is_not_an_env_name_is_refused() {
+    for bad in ["", "a", "A B", "A=B", "A;B", "$A"] {
+        let e = parse(&format!("{EDGE}required = [\"{bad}\"]\n")).unwrap_err();
+        assert!(
+            matches!(&e, DomainError::ValidationError(m) if m.contains("required")),
+            "{bad}: {e:?}"
+        );
+    }
+}

@@ -4,12 +4,8 @@ use std::path::{Path, PathBuf};
 
 const ALLOWED: &[&str] = &[
     "src/actif_cli.rs",
-    "src/application/deploy_service.rs",
-    "src/deploy_cli.rs",
     "src/domain/actif.rs",
-    "src/domain/api_podman.rs",
     "src/domain/baseline.rs",
-    "src/domain/deploy.rs",
     "src/domain/observe.rs",
     "src/domain/rotate.rs",
     "src/domain/stacks.rs",

@@ -3,7 +3,6 @@
 //! the redeploy. Same contract as `DeployService`: the host is checked first,
 //! local files and every secret are read before anything changes, the run stops
 //! at the first failure, `dry_run` changes nothing. No value is ever printed.
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::application::{
@@ -14,12 +13,13 @@ use crate::application::{
     remote_env::with_remote_env_value,
 };
 use crate::domain::{
-    deploy::{API_ENV_PATH, API_SECRET, GHCR_SECRET},
+    deploy::GHCR_SECRET,
     errors::DomainError,
     fleet::{FleetHost, HostStatus},
     harden::{ItemOutcome, ItemReport},
     rotate::{POSTGRES_KEY, RotateTarget, alter_user_command, alter_user_sql, credentials},
     secret::SecretValue,
+    stack_manifest::StackManifest,
 };
 use crate::ports::outbound::{
     hostname_probe::HostnameProbePort, random::RandomPort, remote_shell::RemoteShellPort,
@@ -65,7 +65,7 @@ impl RotateService {
         &self,
         name: &str,
         target: RotateTarget,
-        api_dir: &Path,
+        m: &StackManifest,
         dry_run: bool,
     ) -> Result<HardenRun, DomainError> {
         let host = find_host(&*self.ports.inventory, name).await?;
@@ -78,7 +78,7 @@ impl RotateService {
             alter_user_command(&self.db_user)?;
         }
         // A dry deploy checks the host and the local files, and changes nothing.
-        let preflight = match self.deploy.deploy(name, api_dir, true).await? {
+        let preflight = match self.deploy.deploy(name, m, true).await? {
             HardenRun::Refused(status) => return Ok(HardenRun::Refused(status)),
             HardenRun::Done(items) => items,
         };
@@ -90,7 +90,7 @@ impl RotateService {
             items.extend(preflight);
             return Ok(HardenRun::Done(items));
         }
-        self.run(name, target, api_dir, &host, &mut items).await;
+        self.run(name, target, m, &host, &mut items).await;
         Ok(HardenRun::Done(items))
     }
 
@@ -98,11 +98,11 @@ impl RotateService {
         &self,
         name: &str,
         target: RotateTarget,
-        api_dir: &Path,
+        m: &StackManifest,
         host: &FleetHost,
         items: &mut Vec<ItemReport>,
     ) {
-        let env = match self.read_secrets().await {
+        let env = match self.read_secrets(&m.secret).await {
             Ok(env) => env,
             Err(e) => return fail(items, "secrets", describe(&e)),
         };
@@ -112,7 +112,7 @@ impl RotateService {
         };
         if let Some((_, password)) = values.iter().find(|(k, _)| k == POSTGRES_KEY)
             && !self
-                .change_database(host, &env, password, &values, items)
+                .change_database(host, m, &env, password, &values, items)
                 .await
         {
             return;
@@ -122,19 +122,19 @@ impl RotateService {
         } else {
             ""
         };
-        let written = self.ports.writer.set_values(API_SECRET, &values).await;
+        let written = self.ports.writer.set_values(&m.secret, &values).await;
         if let Err(e) = written {
             return fail(items, "secret", format!("{}{on_failure}", describe(&e)));
         }
         push(items, "rotate", "secret", ItemOutcome::Applied);
         self.persist(items).await;
-        self.redeploy(name, api_dir, items).await;
+        self.redeploy(name, m, items).await;
     }
 
     /// Both secrets are read first: a locked one stops the run before any change.
-    async fn read_secrets(&self) -> Result<SecretValue, DomainError> {
+    async fn read_secrets(&self, secret: &str) -> Result<SecretValue, DomainError> {
         self.ports.secrets.get(GHCR_SECRET).await?;
-        self.ports.secrets.get(API_SECRET).await
+        self.ports.secrets.get(secret).await
     }
 
     fn generate(&self, target: RotateTarget) -> Result<Values, DomainError> {
@@ -151,6 +151,7 @@ impl RotateService {
     async fn change_database(
         &self,
         host: &FleetHost,
+        m: &StackManifest,
         env: &SecretValue,
         password: &SecretValue,
         values: &Values,
@@ -163,7 +164,7 @@ impl RotateService {
                 &*self.ports.shell,
                 host.ssh_target(),
                 env,
-                API_ENV_PATH,
+                &m.env_path,
                 &command,
                 Some(&sql),
             )
@@ -190,8 +191,8 @@ impl RotateService {
         push(items, "rotate", "persist", outcome);
     }
 
-    async fn redeploy(&self, name: &str, api_dir: &Path, items: &mut Vec<ItemReport>) {
-        match self.deploy.deploy(name, api_dir, false).await {
+    async fn redeploy(&self, name: &str, m: &StackManifest, items: &mut Vec<ItemReport>) {
+        match self.deploy.deploy(name, m, false).await {
             Ok(HardenRun::Done(done)) => items.extend(done),
             Ok(HardenRun::Refused(status)) => fail(
                 items,
