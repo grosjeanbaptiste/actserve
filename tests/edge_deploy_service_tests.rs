@@ -178,6 +178,11 @@ async fn a_deploy_runs_every_step_in_order_and_cleans_the_env_file() {
         "{}",
         l[5]
     );
+    assert!(
+        l[5].contains("do podman pull \"$i\" || exit 1; done"),
+        "{}",
+        l[5]
+    );
     assert!(l[5].contains("podman logout ghcr.io") && !l[5].contains("docker"));
     assert_eq!(
         l[6],

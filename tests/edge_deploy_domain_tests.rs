@@ -38,11 +38,13 @@ fn the_units_are_installed_where_quadlet_reads_them() {
     );
 }
 
+/// The server keeps no registry login: every image a unit names is pulled
+/// here, logged in, or a private one is missing when systemd starts the unit.
 #[test]
-fn the_binary_is_taken_out_of_the_image_and_the_temporary_container_is_always_removed() {
+fn the_unit_images_are_pulled_then_the_binary_is_taken_out_and_the_container_removed() {
     assert_eq!(
         binary_script(&manifest()),
-        "podman pull registry.example/demo_edge:1 && id=$(podman create registry.example/demo_edge:1 /edge) && podman cp $id:/edge /srv/demo/edge/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
+        "for i in $(sed -n 's/^Image=//p' '/srv/demo/edge/quadlet'/*.container); do podman pull \"$i\" || exit 1; done; podman pull registry.example/demo_edge:1 && id=$(podman create registry.example/demo_edge:1 /edge) && podman cp $id:/edge /srv/demo/edge/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
     );
 }
 

@@ -24,12 +24,14 @@ pub fn units_command(m: &StackManifest) -> String {
     )
 }
 
-/// Takes the `/edge` binary out of the image; no socket is mounted. The
-/// temporary container is removed whether the copy worked or not.
+/// Pulls every image the units name (the server keeps no registry login, so a
+/// private one would be missing when systemd starts its unit), then takes the
+/// `/edge` binary out of the image; no socket is mounted. The temporary
+/// container is removed whether the copy worked or not.
 pub fn binary_script(m: &StackManifest) -> String {
-    let (image, dir) = (&m.image, &m.remote_dir);
+    let (image, dir, units) = (&m.image, &m.remote_dir, &m.units);
     format!(
-        "podman pull {image} && id=$(podman create {image} /edge) && podman cp $id:/edge {dir}/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
+        "for i in $(sed -n 's/^Image=//p' '{dir}/{units}'/*.container); do podman pull \"$i\" || exit 1; done; podman pull {image} && id=$(podman create {image} /edge) && podman cp $id:/edge {dir}/edge; rc=$?; podman rm $id >/dev/null 2>&1; exit $rc"
     )
 }
 
