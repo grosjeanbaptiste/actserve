@@ -190,7 +190,7 @@ async fn a_deploy_runs_every_step_in_order_and_cleans_the_env_file() {
     );
     assert_eq!(
         l[7],
-        "shell ta [-] install -m 600 /dev/shm/demo-edge.env '/srv/demo/edge/.env' && cd '/srv/demo/edge' && ./edge up --runtime podman --env-file /srv/demo/edge/.env"
+        "shell ta [-] install -m 600 /dev/shm/demo-edge.env '/srv/demo/edge/.env' && cd '/srv/demo/edge' && ./edge up --runtime podman --env-file /srv/demo/edge/.env && (podman image prune -f >/dev/null 2>&1 || true)"
     );
     assert_eq!(l[8], "shell ta [-] rm -f '/dev/shm/demo-edge.env'");
     assert_eq!(l.len(), 9);

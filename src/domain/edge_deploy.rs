@@ -41,7 +41,7 @@ pub fn binary_script(m: &StackManifest) -> String {
 pub fn start_command(m: &StackManifest) -> String {
     let (env, dir) = (&m.env_path, &m.remote_dir);
     format!(
-        "install -m 600 {env} '{dir}/.env' && cd '{dir}' && ./edge up --runtime podman --env-file {dir}/.env"
+        "install -m 600 {env} '{dir}/.env' && cd '{dir}' && ./edge up --runtime podman --env-file {dir}/.env && (podman image prune -f >/dev/null 2>&1 || true)"
     )
 }
 

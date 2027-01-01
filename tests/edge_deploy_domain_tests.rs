@@ -52,7 +52,7 @@ fn the_unit_images_are_pulled_then_the_binary_is_taken_out_and_the_container_rem
 fn the_start_keeps_the_env_for_the_unit_then_runs_the_edge_under_podman() {
     assert_eq!(
         start_command(&manifest()),
-        "install -m 600 /dev/shm/demo-edge.env '/srv/demo/edge/.env' && cd '/srv/demo/edge' && ./edge up --runtime podman --env-file /srv/demo/edge/.env"
+        "install -m 600 /dev/shm/demo-edge.env '/srv/demo/edge/.env' && cd '/srv/demo/edge' && ./edge up --runtime podman --env-file /srv/demo/edge/.env && (podman image prune -f >/dev/null 2>&1 || true)"
     );
 }
 
